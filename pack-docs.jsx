@@ -993,9 +993,11 @@ function packRecipientFor(order) {
   const addr = [r.addr1, r.addr2, locality].filter(Boolean).join(" ").trim();
   // An address typed on the pack screen (order override `shipTo`) wins.
   const t = order.shipTo || {};
+  // fromLabel = taken from a replaced label: a field it lacked (Shopee masks the
+  // phone) must not fall back to the OLD label's recipient.
   return {
-    name: t.name || r.name || order.customer || "",
-    phone: t.phone || r.phone || order.phone || "",
+    name: t.name || (t.fromLabel ? "" : r.name) || order.customer || "",
+    phone: t.phone || (t.fromLabel ? "" : (r.phone || order.phone)) || "",
     addr: t.addr || addr,
     // Street / locality kept apart so the printed label can break between them.
     addrLines: t.addr ? [t.addr] : [[r.addr1, r.addr2].filter(Boolean).join(" "), locality].map(s => (s || "").trim()).filter(Boolean),
@@ -2295,7 +2297,7 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
       // A typed/old shipTo outranks the label in packRecipientFor, so replace it
       // whole whenever the new label carries any recipient detail.
       if ((c.addr || c.name) && (c.addr !== (st.addr || "") || (c.name || "") !== (st.name || "") || (c.phone || "") !== (st.phone || "")))
-        ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr || "" };
+        ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr || "", fromLabel: true };
     } else if (c.addr && !st.addr && !(packRecipientFor(o) || {}).addr) {
       ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr };
     }
@@ -2347,8 +2349,13 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
         // Read the NEW file right here instead of via the [file] effect + a ref:
         // the reload / docsMark re-render could cancel that effect and the
         // replace-overwrite was silently lost (old name + address stayed).
-        if (hadFile) { try { applyLabelCodes(await extractLabelCodes(data), true); } catch (_) {} }
-        pushToast(hadFile ? "เปลี่ยนใบปะหน้าแล้ว" : "แนบใบปะหน้าแล้ว"); setRev(x => x + 1); refreshOrderFileIds().catch(() => {}); markOrderDocs(order.id, hadFile ? "เปลี่ยนใบปะหน้า" : "แนบใบปะหน้า");
+        // Any label the user uploads by hand wins — also after deleting the old
+        // one first (no file at that moment), which is the other way to "change" it.
+        let c = null;
+        try { c = await extractLabelCodes(data); applyLabelCodes(c, true); } catch (_) {}
+        pushToast(!c || !(c.name || c.addr)
+          ? (hadFile ? "เปลี่ยนใบปะหน้าแล้ว" : "แนบใบปะหน้าแล้ว") + " — อ่านที่อยู่จากไฟล์ไม่ได้ ตรวจที่อยู่ผู้รับด้วย"
+          : (hadFile ? "เปลี่ยนใบปะหน้าแล้ว" : "แนบใบปะหน้าแล้ว")); setRev(x => x + 1); refreshOrderFileIds().catch(() => {}); markOrderDocs(order.id, hadFile ? "เปลี่ยนใบปะหน้า" : "แนบใบปะหน้า");
       }
     } catch (err) { pushToast(err.message || "แนบไฟล์ไม่สำเร็จ"); }
     setBusy(false);
