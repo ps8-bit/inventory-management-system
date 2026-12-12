@@ -2277,10 +2277,30 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
   /* Read order number + tracking off the label once it's loaded, and keep them on
      the order (overrides) so search / tracking / ship-status use the real numbers. */
   const [codes, setCodes] = useStatePD(null);   // null | "reading" | {orderNo,tracking,platform} | "none"
-  // Set only on the device that just REPLACED the label: the new file's codes then
-  // overwrite the old ones (tracking/platform/name/address used to be fill-if-empty
-  // only, so a corrected label kept the previous label's tracking and address).
-  const replacedRef = useRefPD(false);
+  /* Write what the label says onto the order. `replaced` = this device just swapped
+     the label file: the new label then OVERWRITES customer / address / tracking
+     (otherwise only empty fields are filled). Gated on canUpload — the same people
+     who may change the file — so a packer without the sell cap no longer swaps the
+     label while the order keeps the old name and address. */
+  const applyLabelCodes = (c, replaced) => {
+    if (!c || !canUpload || typeof setOrderField !== "function") return;
+    const o = ((typeof buildOrders === "function") ? buildOrders() : []).find(x => x.id === order.id) || order;
+    const st = o.shipTo || {};
+    const ch = {};
+    if (c.orderNo && c.orderNo !== o.platformOrderNo) ch.platformOrderNo = c.orderNo;
+    if (c.platform && (replaced ? c.platform !== o.platform : !o.platform)) ch.platform = c.platform;
+    if (c.tracking && (replaced ? c.tracking !== o.tracking : !o.tracking)) ch.tracking = c.tracking;
+    if (c.name && (replaced ? c.name !== o.customer : isLabelPlaceholderName(o.customer))) ch.customer = c.name;
+    if (replaced) {
+      // A typed/old shipTo outranks the label in packRecipientFor, so replace it
+      // whole whenever the new label carries any recipient detail.
+      if ((c.addr || c.name) && (c.addr !== (st.addr || "") || (c.name || "") !== (st.name || "") || (c.phone || "") !== (st.phone || "")))
+        ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr || "" };
+    } else if (c.addr && !st.addr && !(packRecipientFor(o) || {}).addr) {
+      ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr };
+    }
+    if (Object.keys(ch).length) setOrderField(order.id, ch);
+  };
   useEffectPD(() => {
     if (!file) { setCodes(null); return; }
     let alive = true;
@@ -2289,19 +2309,7 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
       .then(c => {
         if (!alive) return;
         setCodes(c || "none");
-        if (!c || !canAttach || typeof setOrderField !== "function") return;
-        const replaced = replacedRef.current;
-        replacedRef.current = false;
-        const ch = {};
-        if (c.orderNo && c.orderNo !== order.platformOrderNo) ch.platformOrderNo = c.orderNo;
-        if (c.platform && (replaced ? c.platform !== order.platform : !order.platform)) ch.platform = c.platform;
-        if (c.tracking && (replaced ? c.tracking !== order.tracking : !order.tracking)) ch.tracking = c.tracking;
-        if (c.name && (replaced ? c.name !== order.customer : isLabelPlaceholderName(order.customer))) ch.customer = c.name;
-        if (c.addr && (replaced
-              ? c.addr !== ((order.shipTo && order.shipTo.addr) || "")
-              : (!(order.shipTo && order.shipTo.addr) && !(packRecipientFor(order) || {}).addr)))
-          ch.shipTo = { name: c.name || "", phone: c.phone || "", addr: c.addr };
-        if (Object.keys(ch).length) setOrderField(order.id, ch);
+        applyLabelCodes(c, false);
       })
       .catch(() => { if (alive) setCodes("none"); });
     return () => { alive = false; };
@@ -2334,7 +2342,14 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
       const data = await readOrderFile(f);
       const res = await saveOrderFile(order.id, data);
       if (res.error) pushToast("แนบไฟล์ไม่สำเร็จ: " + res.error);
-      else { if (file) replacedRef.current = true; pushToast("แนบใบปะหน้าแล้ว"); setRev(x => x + 1); refreshOrderFileIds().catch(() => {}); markOrderDocs(order.id, file ? "เปลี่ยนใบปะหน้า" : "แนบใบปะหน้า"); }
+      else {
+        const hadFile = !!file;
+        // Read the NEW file right here instead of via the [file] effect + a ref:
+        // the reload / docsMark re-render could cancel that effect and the
+        // replace-overwrite was silently lost (old name + address stayed).
+        if (hadFile) { try { applyLabelCodes(await extractLabelCodes(data), true); } catch (_) {} }
+        pushToast(hadFile ? "เปลี่ยนใบปะหน้าแล้ว" : "แนบใบปะหน้าแล้ว"); setRev(x => x + 1); refreshOrderFileIds().catch(() => {}); markOrderDocs(order.id, hadFile ? "เปลี่ยนใบปะหน้า" : "แนบใบปะหน้า");
+      }
     } catch (err) { pushToast(err.message || "แนบไฟล์ไม่สำเร็จ"); }
     setBusy(false);
   };
