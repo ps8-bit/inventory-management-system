@@ -3135,3 +3135,22 @@ html[data-mobile="1"] .pf-row-tog .mark-tile { width: 24px !important; height: 2
   .mh-strip.tk-attn, .nav-badge.tk-attn { animation: none; }
   [role="progressbar"] i { transition: none !important; }
 }
+
+/* ── สั่งแพ็คใหม่ · เซ็ตด่วน (set shortcuts → editable cart lines) ── */
+.pn-sets { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.pn-sets-head { font-size: 13px; font-weight: 800; color: var(--fg); margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pn-sets-head span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.pn-sets-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.pn-set { flex: 0 0 auto; max-width: 220px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-family: inherit; text-align: left; cursor: pointer; transition: transform .12s, border-color .15s, background .2s; }
+.pn-set:hover { border-color: var(--accent); }
+.pn-set:active { transform: scale(.97); }
+.pn-set.is-flash { background: var(--success-soft); border-color: var(--success); }
+.pn-set-name { font-size: 13.5px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-set-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.pn-set.is-short .pn-set-sub { color: var(--warning); font-weight: 600; }
+.pn-sets-empty { font-size: 12px; color: var(--fg-2); line-height: 1.5; }
+.pn-from-set { display: inline-block; margin-top: 2px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-cart-name .pn-from-set { display: table; }
+.pn-save-set { white-space: nowrap; }
+html[data-mobile="1"] .pn-set { padding: 10px 14px; }
+html[data-mobile="1"] .pn-set-name { font-size: 14.5px; }

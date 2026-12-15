@@ -2584,6 +2584,19 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
   const extraRef = useRefPD(null);
   const canNote = typeof canEditPackLocNotes === "function" && canEditPackLocNotes();
   const canExtra = canAddOrderAttachment();
+  // เซ็ตด่วน — saved ชุดสินค้า shown as one-tap shortcuts. A tap drops the set's
+  // items into the cart as ORDINARY sku lines, so each can be re-counted or
+  // removed for this order; the order is then cut exactly like hand-picked lines.
+  const [, setSetsTick] = useStatePD(0);
+  useEffectPD(() => {
+    const h = () => setSetsTick(t => t + 1);
+    window.addEventListener("ims-bundles-change", h);
+    return () => window.removeEventListener("ims-bundles-change", h);
+  }, []);
+  const [setFlash, setSetFlash] = useStatePD("");
+  const [savingSet, setSavingSet] = useStatePD(false);
+  // bundles RLS: only admin/manager may write — never offer a button the DB rejects.
+  const canSaveSet = typeof createBundle === "function" && ["admin", "manager"].includes(String((window.__currentUser && window.__currentUser.role) || ""));
 
   const lq = q.trim().toLowerCase();
   const avail = (sku) => (typeof getEffectiveQty === "function" ? getEffectiveQty(sku) : ((PRODUCTS.find(p => p.sku === sku) || {}).qty || 0));
@@ -2592,13 +2605,13 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
   // In-stock first; capped at 1000 rows (thumbnails are lazy).
   const words = lq.split(/\s+/).filter(Boolean);
   const match = (text) => { const t = String(text || "").toLowerCase(); return words.every(w => t.includes(w)); };
-  const allHits = [
-    ...((typeof loadBundles === "function" ? loadBundles() : []) || [])
-      .filter(b => match(b.name))
-      .map(b => ({ key: "b:" + b.id, type: "bundle", id: b.id, name: b.name, items: b.items, stock: typeof bundleAvail === "function" ? bundleAvail(b) : 0 })),
-    ...PRODUCTS.filter(p => match((p.name || "") + " " + p.sku + " " + (p.cat || "")))
-      .map(p => ({ key: "s:" + p.sku, type: "sku", sku: p.sku, name: p.name, stock: avail(p.sku) }))
-  ].sort((a, b) => (b.stock > 0) - (a.stock > 0));
+  // Sets live in their own เซ็ตด่วน row (not in this list); a search also finds a
+  // set by any SKU inside it.
+  const sets = ((typeof loadBundles === "function" ? loadBundles() : []) || [])
+    .filter(b => b && Array.isArray(b.items) && b.items.length && match(b.name + " " + b.items.map(i => i.sku).join(" ")));
+  const allHits = PRODUCTS.filter(p => match((p.name || "") + " " + p.sku + " " + (p.cat || "")))
+    .map(p => ({ key: "s:" + p.sku, type: "sku", sku: p.sku, name: p.name, stock: avail(p.sku) }))
+    .sort((a, b) => (b.stock > 0) - (a.stock > 0));
   const hits = allHits.slice(0, 1000);
   // A tap on the list only ADDS a product. A row already in the cart is never
   // bumped from here — brushing it while scrolling silently raised the qty and the
@@ -2611,6 +2624,58 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
       return;
     }
     setCart(c => c.some(x => x.key === h.key) ? c : [...c, { ...h, qty: 1 }]);
+  };
+  // Tap a set → its items join the cart as editable sku lines. A sku already in
+  // the cart gets the set's quantity added (the set button is a deliberate tap,
+  // not the scroll-brush the product list guards against).
+  const addSet = (b) => {
+    const picks = [], missing = [];
+    (b.items || []).forEach(ci => {
+      const p = PRODUCTS.find(x => x.sku === ci.sku);
+      const n = Math.max(0, Math.round(Number(ci.qty) || 0));
+      if (!p) { missing.push(ci.sku); return; }
+      if (n) picks.push({ p, n });
+    });
+    if (!picks.length) { pushToast(`เซ็ต "${b.name}" ไม่มีสินค้าที่ใช้ได้` + (missing.length ? ` (ไม่พบ ${missing.join(", ")})` : "")); return; }
+    setCart(c => {
+      const next = c.slice();
+      picks.forEach(({ p, n }) => {
+        const key = "s:" + p.sku;
+        const i = next.findIndex(x => x.key === key);
+        if (i >= 0) next[i] = Object.assign({}, next[i], { qty: next[i].qty + n });
+        else next.push({ key, type: "sku", sku: p.sku, name: p.name, stock: avail(p.sku), qty: n, fromSet: b.name });
+      });
+      return next;
+    });
+    setSetFlash(b.id);
+    setTimeout(() => setSetFlash(k => (k === b.id ? "" : k)), 1200);
+    pushToast(`เพิ่มเซ็ต "${b.name}" ${picks.length} รายการ — ปรับจำนวนหรือลบได้ในรายการที่เลือก` + (missing.length ? ` · ไม่พบ ${missing.join(", ")}` : ""));
+  };
+  // Save the current cart as a new set (one bundle row via createBundle — never
+  // the full-list saveBundles, which diffs-and-deletes).
+  const saveSet = async () => {
+    if (savingSet || !canSaveSet) return;
+    const qtyBySku = new Map();
+    cart.forEach(x => {
+      if (x.type === "bundle") (x.items || []).forEach(ci => { if (ci.sku) qtyBySku.set(ci.sku, (qtyBySku.get(ci.sku) || 0) + (Number(ci.qty) || 0) * x.qty); });
+      else if (x.sku) qtyBySku.set(x.sku, (qtyBySku.get(x.sku) || 0) + x.qty);
+    });
+    const items = [];
+    qtyBySku.forEach((qty, sku) => { if (qty > 0) items.push({ sku, qty }); });
+    if (!items.length) return;
+    const name = typeof askText === "function"
+      ? await askText("บันทึกเป็นเซ็ต", "", { label: "ชื่อเซ็ต", placeholder: "เช่น ชุดเสื้อ + กางเกง ไซส์ M", okLabel: "บันทึกเซ็ต",
+          message: `${items.length} รายการ · ${items.reduce((s, it) => s + it.qty, 0)} ชิ้น — ครั้งหน้ากดเซ็ตนี้ สินค้าทั้งหมดจะเข้ารายการในครั้งเดียว แล้วปรับต่อได้` })
+      : null;
+    const nm = String(name || "").trim();
+    if (!nm) return;
+    const price = items.reduce((s, it) => { const p = PRODUCTS.find(x => x.sku === it.sku); return s + (p ? (Number(p.price) || 0) * it.qty : 0); }, 0);
+    setSavingSet(true);
+    let res = null;
+    try { res = await createBundle({ name: nm, desc: "บันทึกจากหน้าสั่งแพ็ค", price, items }); }
+    catch (e) { res = { ok: false, error: "บันทึกเซ็ตไม่สำเร็จ: " + (e.message || e) }; }
+    setSavingSet(false);
+    pushToast(res && res.ok ? `บันทึกเซ็ต "${nm}" แล้ว — กดใช้ได้จากแถบเซ็ตด่วน` : ((res && res.error) || "บันทึกเซ็ตไม่สำเร็จ"));
   };
   const setQty = (key, n) => setCart(c => n <= 0 ? c.filter(x => x.key !== key) : c.map(x => x.key === key ? { ...x, qty: n } : x));
 
@@ -2637,6 +2702,32 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
   };
 
   const sec = { fontSize: 13, fontWeight: 700, margin: "4px 0 8px" };
+  const setsRow = (sets.length > 0 || (!lq && canSaveSet)) ? (
+    <div className="pn-sets">
+      <div className="pn-sets-head">เซ็ตด่วน <span>กดแล้วสินค้าทั้งเซ็ตเข้ารายการ · ปรับต่อได้</span></div>
+      {sets.length > 0 ? (
+        <div className="pn-sets-row">
+          {sets.map(b => {
+            const av = typeof bundleAvail === "function" ? bundleAvail(b) : 0;
+            return (
+              <button key={b.id} type="button" className={"pn-set" + (setFlash === b.id ? " is-flash" : "") + (av <= 0 ? " is-short" : "")} onClick={() => addSet(b)} aria-label={"ใส่เซ็ต " + b.name}>
+                <span className="pn-set-name">{b.name}</span>
+                <span className="pn-set-sub">{b.items.length} รายการ · {av > 0 ? `พอ ${av} เซ็ต` : "ของบางชิ้นหมด"}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="pn-sets-empty">ยังไม่มีเซ็ต — เลือกสินค้าที่ส่งด้วยกันบ่อยๆ แล้วกด <b>บันทึกเป็นเซ็ต</b> ใต้รายการที่เลือก</div>
+      )}
+    </div>
+  ) : null;
+  const saveSetBtn = (canSaveSet && cart.length > 0) ? (
+    <button type="button" className="btn btn-sm pn-save-set" onClick={saveSet} disabled={savingSet}>
+      <Icons.Plus size={14}/> {savingSet ? "กำลังบันทึก…" : "บันทึกเป็นเซ็ต"}
+    </button>
+  ) : null;
+  const fromSetTag = (x) => x.fromSet ? <span className="pn-from-set">จากเซ็ต {x.fromSet}</span> : null;
   const pickExtras = async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
@@ -2753,6 +2844,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
         )}
         <div style={sec}>{addTo ? "สินค้าที่จะเพิ่ม" : "1. สินค้าที่ต้องแพ็ค"}</div>
         <input className="input" value={q} onChange={e => setQ(e.target.value)} placeholder="🔍 พิมพ์ชื่อสินค้า หรือ SKU" style={{ width: "100%", fontSize: 15, padding: "12px 14px" }}/>
+        {setsRow}
         <div style={{ fontSize: 11, color: "var(--muted)", margin: "6px 2px 4px" }}>
           {lq ? `พบ ${allHits.length} รายการ` : `สินค้าทั้งหมด ${allHits.length} รายการ — เลื่อนเลือก หรือพิมพ์ค้นหา`}{allHits.length > hits.length ? ` (แสดง ${hits.length} — พิมพ์เพิ่มเพื่อกรอง)` : ""}
         </div>
@@ -2783,6 +2875,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.type === "bundle" ? "ชุด: " : ""}{x.name}</span>
                   {x.type === "sku" && <span className="mono" style={{ display: "block", fontSize: 13, fontWeight: 700, color: "var(--fg-2)", overflowWrap: "anywhere", lineHeight: 1.3 }}>{x.sku}</span>}
+                  {fromSetTag(x)}
                   {flashKey === x.key && <span style={{ display: "block", fontSize: 11.5, color: "var(--warning)", fontWeight: 700 }}>อยู่ในรายการแล้ว — ใช้ − / ＋ เพื่อเปลี่ยนจำนวน</span>}
                 </span>
                 <button className="btn btn-sm" style={{ width: 34, height: 34, justifyContent: "center", fontSize: 18 }} onClick={() => setQty(x.key, x.qty - 1)}>−</button>
@@ -2791,6 +2884,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
               </div>
             ))}
             {short.length > 0 && <div style={{ fontSize: 12, color: "var(--danger)" }}>สต็อกไม่พอ: {short.join(", ")}</div>}
+            {saveSetBtn && <div style={{ display: "flex", justifyContent: "flex-end" }}>{saveSetBtn}</div>}
           </div>
         )}
       </div>
@@ -2883,6 +2977,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
               <input value={q} onChange={e => setQ(e.target.value)} placeholder="ค้นหาชื่อสินค้า หรือ SKU" aria-label="ค้นหาสินค้า" autoFocus/>
               {q && <Icons.X size={14} style={{ cursor: "pointer", color: "var(--muted)" }} onClick={() => setQ("")}/>}
             </div>
+            {setsRow}
             <div className="pn-count">
               {lq ? `พบ ${allHits.length} รายการ` : `สินค้าทั้งหมด ${allHits.length} รายการ`}{allHits.length > hits.length ? ` (แสดง ${hits.length} — พิมพ์เพิ่มเพื่อกรอง)` : ""}
             </div>
@@ -2905,7 +3000,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
               {hits.length === 0 && <div className="pn-empty-list">ไม่พบสินค้า</div>}
             </div>
             <div className="pn-cart">
-              <div className="pn-cart-head">สินค้าที่เลือก <span className="pn-badge tnum">{cart.length}</span></div>
+              <div className="pn-cart-head">สินค้าที่เลือก <span className="pn-badge tnum">{cart.length}</span>{saveSetBtn && <span style={{ marginLeft: "auto" }}>{saveSetBtn}</span>}</div>
               {cart.length === 0 ? (
                 <div className="pn-cart-empty">
                   {typeof IllusEmpty === "function" ? <img className="illus-empty-img" src={illusSrc("packing")} alt="" width="80" height="80" style={{ width: 80, height: 80 }}/> : <Icons.Cart size={30}/>}
@@ -2920,6 +3015,7 @@ function PackNewOrder({ onClose, pushToast, mobile, addTo, user }) {
                       <span className="pn-cart-name">
                         {x.type === "bundle" ? "ชุด: " : ""}{x.name}
                         {x.type === "sku" && <span className="pn-item-sku mono">{x.sku}</span>}
+                        {fromSetTag(x)}
                       </span>
                       <button type="button" className="pn-qty" onClick={() => setQty(x.key, x.qty - 1)} aria-label="ลดจำนวน">−</button>
                       <span className="tnum pn-qty-n">{x.qty}</span>
