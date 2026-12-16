@@ -443,13 +443,21 @@ async function extractLabelCodes(file) {
   return (r.orderNo || r.tracking) ? r : null;
 }
 
-function isLabelPlaceholderName(n) { return ["ดูใบปะหน้า", "ลูกค้า", "—", ""].includes(String(n || "").trim()); }
+function isLabelPlaceholderName(n) { return ["ดูใบปะหน้า", "ลูกค้า", "—", "-", ""].includes(String(n || "").trim()); }
+/* The name to SHOW for an order: a recipient edited on the pack screen (shipTo)
+   wins over the name the order was created with — the queue cards used to keep
+   showing "ลูกค้า -" after the address card had been corrected. */
+function packCustomerName(o) {
+  const t = o && o.shipTo && String(o.shipTo.name || "").trim();
+  return t || (o && o.customer) || "";
+}
 /* "ลูกค้า <name>" + the marketplace order number, for the pack queue rows. */
 function PackOrderWho({ order }) {
-  const placeholder = isLabelPlaceholderName(order.customer);
+  const who = packCustomerName(order);
+  const placeholder = isLabelPlaceholderName(who);
   return (
     <span style={{ display: "inline-flex", flexDirection: "column", gap: 2 }}>
-      <span>{placeholder ? (order.platformOrderNo ? "ลูกค้า —" : (order.customer || "—")) : "ลูกค้า " + order.customer}</span>
+      <span>{placeholder ? (order.platformOrderNo ? "ลูกค้า —" : (who || "—")) : "ลูกค้า " + who}</span>
       {order.platformOrderNo && <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "var(--muted)" }}>
         {order.platform && typeof ChannelMark === "function" && <ChannelMark channel={order.platform} size={15}/>}
         <span className="mono">{order.platformOrderNo}</span>
@@ -2271,7 +2279,9 @@ function PackShipDocs({ order, lines, pushToast, mobile, onCancelled }) {
   };
   const saveAddr = () => {
     if (typeof setOrderField !== "function") return;
-    setOrderField(order.id, { shipTo: { name: edit.name.trim(), phone: edit.phone.trim(), addr: edit.addr.trim() }, shipToAt: new Date().toISOString() });
+    const nm = edit.name.trim();
+    // customer too: search, tracking and the จัดส่ง list read it, not shipTo.
+    setOrderField(order.id, { shipTo: { name: nm, phone: edit.phone.trim(), addr: edit.addr.trim() }, shipToAt: new Date().toISOString(), ...(nm ? { customer: nm } : {}) });
     setEdit(null);
     pushToast("บันทึกที่อยู่แล้ว");
   };
@@ -3237,7 +3247,7 @@ function PackSendPrompt({ pushToast, mobile }) {
 
 Object.assign(window, {
   loadOrderFile, saveOrderFile, readOrderFile, safeOrderFile, openOrderFile, openFileViewer, nameOrderFileByOrderNo, openPackLabelBatch, markLabelsPrinted,
-  packRecipientFor, printOrderAddress, printPackChecklist, openPackChecklist, buildPackChecklistHtml, packLabelConfig, savePackLabelConfig, PackLabelSettings, canEditPackLabel, printOrderFile, PackShipDocs, extractLabelCodes, parseLabelCodes, backfillLabelCodes, isLabelPlaceholderName, PackOrderWho, fixThaiPua, PackPlatformBar, packPlatformOf, packLateDays, PackLateBadge, PackDocChip, refreshOrderFileIds, canUploadOrderFile, PackSendPrompt, PackNewOrder, markOrderDocs, PackEditFlag, PackEditSeen, ackPackEdit, packEditInfo, useOrderDocsMark, MPackNew, MPackAdd, PackAddedBanner,
+  packRecipientFor, printOrderAddress, printPackChecklist, openPackChecklist, buildPackChecklistHtml, packLabelConfig, savePackLabelConfig, PackLabelSettings, canEditPackLabel, printOrderFile, PackShipDocs, extractLabelCodes, parseLabelCodes, backfillLabelCodes, isLabelPlaceholderName, packCustomerName, PackOrderWho, fixThaiPua, PackPlatformBar, packPlatformOf, packLateDays, PackLateBadge, PackDocChip, refreshOrderFileIds, canUploadOrderFile, PackSendPrompt, PackNewOrder, markOrderDocs, PackEditFlag, PackEditSeen, ackPackEdit, packEditInfo, useOrderDocsMark, MPackNew, MPackAdd, PackAddedBanner,
   loadOrderAttachments, addOrderAttachment, deleteOrderAttachment, PackAttachments, PackNotePhotos,
   deleteOrderDocs, PackLabelButton, downloadOrderFile
 });

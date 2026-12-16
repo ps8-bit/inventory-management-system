@@ -7145,7 +7145,7 @@ function PackHome({ goTo, user }) {
   const openPack = (focus) => canPack && goTo("pack", focus);
   const empty = known && orders.length === 0;
   const next = orders.slice(0, 8);   // the queue's own order (packSortMode), untouched
-  const custOf = (o) => typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName(o.customer) ? o.customer : (o.customer || "—");
+  const custOf = (o) => typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer)) ? (typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) : ((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) || "—");
 
   const tiles = [
     { label: "รอแพ็ค",            val: orders.length, unit: "ออร์เดอร์", icon: <Icons.Box size={22}/>,     art: "pk-pending", tone: "accent" },
@@ -7496,7 +7496,7 @@ function PackQueue({ pushToast, goTo, user, focus }) {
                     <React.Fragment key={o.id}>
                       <tr style={{ cursor: "pointer" }} onClick={() => setOpenPacked(isOpen ? null : o.id)}>
                         <td className="mono" style={{ fontSize: 12 }}>{o.id}</td>
-                        <td>{o.customer || "—"}</td>
+                        <td>{(typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) || "—"}</td>
                         <td style={{ fontSize: 12, color: "var(--muted)" }}>{o.channel || "—"}</td>
                         <td style={{ fontSize: 12 }}>{new Date(o.packedAt).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
                         <td style={{ fontSize: 11.5, color: "var(--muted)" }}>{o.packedBy || "—"}</td>
