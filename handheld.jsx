@@ -333,7 +333,7 @@ function MPackHome({ ctx }) {
 
   const name = (ctx.user && ctx.user.name) || "";
   const firstName = name.split(" ")[0];
-  const custOf = (o) => typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName(o.customer) ? "ลูกค้า " + o.customer : (o.customer || "—");
+  const custOf = (o) => typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer)) ? "ลูกค้า " + (typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) : ((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) || "—");
   const canPack = typeof canOpenPage !== "function" || canOpenPage("pack");
   const openPack = () => ctx.push("pack");
   const openOrder = (o) => waveOf[o.id] ? ctx.push("pack-wave", { batchId: waveOf[o.id] }) : ctx.push("pack-order", { id: o.id });
@@ -7828,7 +7828,7 @@ function MPack({ ctx }) {
                       ? <span className="mp-status mp-status-ok"><Icons.Check size={13}/> แพ็คเสร็จ</span>
                       : <span className="mp-status mp-status-muted">{(typeof ORDER_STATUS_TH !== "undefined" && ORDER_STATUS_TH[o.status]) || o.status}</span>}
                   </span>
-                  <span className="mp-cust">{typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName(o.customer) ? "ลูกค้า " + o.customer : (o.customer || "—")}</span>
+                  <span className="mp-cust">{typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer)) ? "ลูกค้า " + (typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) : ((typeof packCustomerName === "function" ? packCustomerName(o) : o.customer) || "—")}</span>
                   <span className="mp-meta">
                     {new Date(o.packedAt).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{o.packedBy ? " · " + o.packedBy : ""}
                   </span>
@@ -7905,7 +7905,7 @@ function MPack({ ctx }) {
                       <span className="mp-id mono">{r.o.id}</span>
                       {typeof packOrderTime === "function" && <span className="mp-time">{packOrderTime(r.o)}</span>}
                     </span>
-                    <span className="mp-cust">{typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName(r.o.customer) ? "ลูกค้า " + r.o.customer : (r.o.customer || "—")}</span>
+                    <span className="mp-cust">{typeof isLabelPlaceholderName === "function" && !isLabelPlaceholderName((typeof packCustomerName === "function" ? packCustomerName(r.o) : r.o.customer)) ? "ลูกค้า " + (typeof packCustomerName === "function" ? packCustomerName(r.o) : r.o.customer) : ((typeof packCustomerName === "function" ? packCustomerName(r.o) : r.o.customer) || "—")}</span>
                     <span className="mp-meta">
                       {pf && typeof ChannelMark === "function" && <ChannelMark channel={pf} size={20}/>}
                       <span className="tnum">{t.lineCount || 0} รายการ · {t.need || 0} ชิ้น · {r.shelves} ตำแหน่ง</span>
@@ -8130,7 +8130,7 @@ function MPackOrder({ ctx }) {
         <div className="m-card" style={{ padding: 14 }}>
           <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{order.customer || "—"}</div>
+              <div style={{ fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(typeof packCustomerName === "function" ? packCustomerName(order) : order.customer) || "—"}</div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
                 {order.channel || "—"}{order.date ? " · " + order.date : ""}{order.ts ? " " + order.ts : ""}
               </div>
