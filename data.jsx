@@ -5190,6 +5190,24 @@ function priceTagSize() {
 function setPriceTagSize(id) {
   try { localStorage.setItem(PRICE_TAG_SIZE_LS, id); } catch (e) {}
 }
+/* Sizes this device prints most come first in the pickers (owner: "what's used
+   often goes in front"). Counted per device on every real print — each shop
+   PC/phone feeds a different printer, so usage isn't shared. Ties (and sizes
+   never printed) keep the catalogue order, so a new device sees the usual list. */
+const PRICE_TAG_USE_LS = "ims_price_tag_use";
+function notePriceTagUse(id) {
+  try {
+    const m = JSON.parse(localStorage.getItem(PRICE_TAG_USE_LS) || "{}") || {};
+    m[id] = (Number(m[id]) || 0) + 1;
+    localStorage.setItem(PRICE_TAG_USE_LS, JSON.stringify(m));
+  } catch (e) {}
+}
+function priceTagSizesByUse() {
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem(PRICE_TAG_USE_LS) || "{}") || {}; } catch (e) {}
+  return PRICE_TAG_SIZES.map((s, i) => ({ s, i, n: Number(m[s.id]) || 0 }))
+    .sort((a, b) => (b.n - a.n) || (a.i - b.i)).map(x => x.s);
+}
 
 /* The barcode a SKU gets on a tag of this size. Bar width X is a whole number
    of 203-dpi dots (4, 3 or 2 = 0.5 / 0.375 / 0.25 mm) with the full 10-X quiet
@@ -5248,6 +5266,7 @@ function printPriceTags(items, pushToast, opts) {
   if (!priced.length) { toast(list.length ? "สินค้าที่เลือกยังไม่ได้ตั้งราคาหน้าร้าน" : "ไม่มีสินค้าให้พิมพ์"); return; }
   const size = (opts && opts.size && PRICE_TAG_SIZES.find(s => s.id === opts.size)) || priceTagSize();
   const target = opts && opts.target;
+  if (!target) notePriceTagUse(size.id);
   const safe = escHtml;
   const H = size.h, W = size.w;
   const tiny = !!size.tiny;
@@ -5666,5 +5685,5 @@ Object.assign(window, {
   loadOfflineQueue, enqueueOfflineWrite, flushOfflineQueue,
   escHtml, printBarcodeLabels, openPickListWindow,
   STORE_PRICES_KEY, loadStorePrices, canEditStorePrices, storePriceOf, storePriceEntry, fmtStorePrice, parseStorePriceInput, setStorePrices,
-  PRICE_TAG_SIZES, priceTagSize, setPriceTagSize, priceTagPerPage, priceTagPageWord, priceTagCode, printPriceTags, tagCodeOf, scanToSku, isDeadTagCode, scannableBarcodeSvg
+  PRICE_TAG_SIZES, priceTagSize, setPriceTagSize, priceTagSizesByUse, notePriceTagUse, priceTagPerPage, priceTagPageWord, priceTagCode, printPriceTags, tagCodeOf, scanToSku, isDeadTagCode, scannableBarcodeSvg
 });
