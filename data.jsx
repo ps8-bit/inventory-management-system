@@ -4959,6 +4959,20 @@ function printBarcodeLabels(items, pushToast) {
   const safe = escHtml;
   const filtered = (items || []).filter(Boolean);
   if (!filtered.length) { if (typeof pushToast === "function") pushToast("ไม่มีสินค้าให้พิมพ์"); return; }
+  const labelCss = (P) => `${P}.label{width:50mm;height:30mm;overflow:hidden;padding:2.5mm 2mm;box-sizing:border-box;text-align:center;page-break-after:always;background:#fff;color:#000;font-family:'IBM Plex Mono','Sarabun',monospace}
+${P}.label:last-child,${P}.label.last{page-break-after:auto}
+${P}.name{font-size:10px;line-height:1.2;max-height:2.4em;overflow:hidden;margin-bottom:1mm;font-family:'IBM Plex Sans Thai','Sarabun',sans-serif}
+${P}.bc svg{display:block;margin:0 auto}
+${P}.sku{font-size:13px;font-weight:600;letter-spacing:1px;margin-top:1mm}`;
+  // Phones: an exact-size PDF in the in-app viewer (see printPriceTags).
+  if (_phonePrint()) {
+    const pages = filtered.map(item => ({
+      html: `<div class="label"><div class="name">${safe(item.name)}</div><div class="bc">${scannableBarcodeSvg(item.sku, { w: 50, h: 30 }, 13).svg}</div><div class="sku">${safe(item.sku)}</div></div>`,
+      n: 1
+    }));
+    _tagPagesToPdf(pages, labelCss(".__tq "), { w: 50, h: 30 }, "barcode_50x30.pdf", pushToast, "บาร์โค้ด");
+    return;
+  }
   const w = window.open("", "_blank", "width=480,height=320");
   if (!w) { if (typeof pushToast === "function") pushToast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
   const labels = filtered.map((item, idx) => {
@@ -4972,12 +4986,7 @@ function printBarcodeLabels(items, pushToast) {
 <style>
 @page{size:50mm 30mm;margin:0}
 html,body{margin:0;padding:0}
-body{font-family:'IBM Plex Mono',monospace}
-.label{width:50mm;height:30mm;overflow:hidden;padding:2.5mm 2mm;box-sizing:border-box;text-align:center;page-break-after:always}
-.label:last-child,.label.last{page-break-after:auto}
-.name{font-size:10px;line-height:1.2;max-height:2.4em;overflow:hidden;margin-bottom:1mm}
-.bc svg{display:block;margin:0 auto}
-.sku{font-size:13px;font-weight:600;letter-spacing:1px;margin-top:1mm}
+${labelCss("")}
 </style></head>
 <body onload="window.focus();window.print();">${labels}</body></html>`);
   w.document.close();
@@ -5223,8 +5232,6 @@ function printPriceTags(items, pushToast, opts) {
   if (!priced.length) { toast(list.length ? "สินค้าที่เลือกยังไม่ได้ตั้งราคาหน้าร้าน" : "ไม่มีสินค้าให้พิมพ์"); return; }
   const size = (opts && opts.size && PRICE_TAG_SIZES.find(s => s.id === opts.size)) || priceTagSize();
   const target = opts && opts.target;
-  const w = target || window.open("", "_blank", "width=520,height=420");
-  if (!w) { toast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
   const safe = escHtml;
   const H = size.h, W = size.w;
   const tiny = !!size.tiny;
@@ -5237,6 +5244,7 @@ function printPriceTags(items, pushToast, opts) {
   const bcH = Math.max(5, Math.min(base * 0.27, 22)).toFixed(1);
   let squeezed = 0;
   const tags = [];
+  const pages = [];   // one entry per distinct tag + its copy count (phone PDF)
   priced.forEach(it => {
     const n = Math.max(1, Math.min(200, parseInt(it.copies, 10) || 1));
     const price = storePriceOf(it.sku, map);
@@ -5249,27 +5257,111 @@ function printPriceTags(items, pushToast, opts) {
       : `<div class="name">${safe(it.name || "")}</div>`;
     const one = `<div class="tag${tiny ? " tiny" : ""}">${nameEl}<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div><div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
     for (let i = 0; i < n; i++) tags.push(one);
+    pages.push({ html: one, n });
   });
+  // Rules shared by the print window (P = "") and the phone PDF (P scopes them
+  // to the off-screen host so they can't touch the app).
+  const tagCss = (P) => `${P}.tag{width:${W}mm;height:${H}mm;box-sizing:border-box;padding:${pad}mm 0.6mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;page-break-after:always;break-after:page;background:#fff;color:#000;font-family:'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',Tahoma,sans-serif}
+${P}.tag:last-child{page-break-after:auto;break-after:auto}
+${P}.name{font-size:${pt(0.235, 5.5)}pt;line-height:1.18;max-height:${(1.18 * nameLines).toFixed(2)}em;overflow:hidden;width:calc(100% - ${(pad * 2).toFixed(1)}mm);word-break:break-word${tiny ? ";white-space:nowrap" : ""}}
+${P}.name.skuname{font-family:'IBM Plex Mono','Sarabun',monospace;font-weight:600;letter-spacing:0.3px;white-space:normal;word-break:break-all;max-height:2.4em}
+${P}.price{font-size:${pt(0.6, 10)}pt;font-weight:800;line-height:1;letter-spacing:-0.02em;white-space:nowrap}
+${P}.price .cur{font-size:0.6em;font-weight:700;margin-right:0.5mm;vertical-align:0.18em}
+${P}.bc{display:flex;justify-content:center}
+${P}.sku{font-family:'IBM Plex Mono','Sarabun',monospace;font-size:${pt(0.2, 5)}pt;letter-spacing:0.5px;line-height:1.1;max-width:calc(100% - 2mm);word-break:break-all}`;
+  const fitNamesIn = (root) => {
+    const t = root.querySelectorAll(".tiny .name");
+    for (let i = 0; i < t.length; i++) {
+      const e = t[i];
+      if (e.scrollWidth > e.clientWidth + 1) {
+        e.textContent = e.getAttribute("data-sku"); e.className = "name skuname";
+        const s = e.parentNode.querySelector(".sku"); if (s) s.parentNode.removeChild(s);
+      }
+    }
+  };
+  const warn = () => {
+    if (skipped) toast(`ข้าม ${skipped} รายการที่ยังไม่ตั้งราคาหน้าร้าน`);
+    if (squeezed) toast(`${squeezed} รายการบาร์โค้ดอาจสแกนไม่ติดบนป้ายขนาดนี้ — เลือกป้ายที่กว้างขึ้น`);
+  };
+  /* Phones: a print pop-up on an installed iPhone app is a bare page with no way
+     back (window.print() never shows and there is no close button — staff had to
+     kill the app), and phones ignore @page size anyway. So build an exact-size
+     PDF and open it in the in-app viewer (✕ ปิด / พิมพ์ / แชร์) — the same path
+     ใบปะหน้า uses. */
+  if (!target && _phonePrint()) {
+    _tagPagesToPdf(pages, tagCss(".__tq "), size, `price-tags_${size.id}.pdf`, pushToast, "ป้ายราคา", fitNamesIn).then(ok => { if (ok) warn(); });
+    return;
+  }
+  const w = target || window.open("", "_blank", "width=520,height=420");
+  if (!w) { toast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
   const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}}`;
   w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ป้ายราคา</title>
 <style>
 @page{size:${W}mm ${H}mm;margin:0}
 html,body{margin:0;padding:0;background:#fff;color:#000}
-body{font-family:'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',Tahoma,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.tag{width:${W}mm;height:${H}mm;box-sizing:border-box;padding:${pad}mm 0.6mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;page-break-after:always;break-after:page}
-.tag:last-child{page-break-after:auto;break-after:auto}
-.name{font-size:${pt(0.235, 5.5)}pt;line-height:1.18;max-height:${(1.18 * nameLines).toFixed(2)}em;overflow:hidden;width:calc(100% - ${(pad * 2).toFixed(1)}mm);word-break:break-word${tiny ? ";white-space:nowrap" : ""}}
-.name.skuname{font-family:'IBM Plex Mono',monospace;font-weight:600;letter-spacing:0.3px;white-space:normal;word-break:break-all;max-height:2.4em}
-.price{font-size:${pt(0.6, 10)}pt;font-weight:800;line-height:1;letter-spacing:-0.02em;white-space:nowrap}
-.price .cur{font-size:0.6em;font-weight:700;margin-right:0.5mm;vertical-align:0.18em}
-.bc{display:flex;justify-content:center}
-.sku{font-family:'IBM Plex Mono',monospace;font-size:${pt(0.2, 5)}pt;letter-spacing:0.5px;line-height:1.1;max-width:calc(100% - 2mm);word-break:break-all}
-@media screen{body{background:#eee;padding:12px}.tag{background:#fff;margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.2)}}
+body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+${tagCss("")}
+@media screen{body{background:#eee;padding:12px}.tag{margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.2)}}
 </style><script>${fitNames}</script></head>
 <body onload="fitNames();${target ? "" : "window.focus();setTimeout(function(){window.print();},250);"}">${tags.join("")}</body></html>`);
   w.document.close();
-  if (skipped) toast(`ข้าม ${skipped} รายการที่ยังไม่ตั้งราคาหน้าร้าน`);
-  if (squeezed) toast(`${squeezed} รายการบาร์โค้ดอาจสแกนไม่ติดบนป้ายขนาดนี้ — เลือกป้ายที่กว้างขึ้น`);
+  warn();
+}
+
+/* Print from a phone? (iPhone / iPad incl. the installed app, Android, or the
+   mobile shell.) There a print pop-up is a dead end and @page size is ignored. */
+function _phonePrint() {
+  return document.documentElement.getAttribute("data-mobile") === "1"
+    || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+    || isIOSDevice();
+}
+/* Small labels → one exact-size PDF (a page per copy), opened through savePdf:
+   the in-app viewer on iOS, a download elsewhere. `pages` = [{ html, n }] — each
+   distinct label is rasterised ONCE and reused for its copies. `css` must be
+   scoped under ".__tq " (the off-screen host). Rasterised at 16 px/mm = 2 px per
+   203-dpi printer dot, so barcode bars (whole dots) land on pixel edges. */
+let _tagPdfBusy = false;
+async function _tagPagesToPdf(pages, css, size, filename, pushToast, what, prep) {
+  const toast = (m) => { if (typeof pushToast === "function") pushToast(m); };
+  if (_tagPdfBusy) return false;   // a second tap while the first is still building
+  if (!window.jspdf || typeof rasterizeLabel !== "function") { toast("⚠️ ไลบรารี PDF ยังโหลดไม่เสร็จ ลองใหม่อีกครั้ง"); return false; }
+  _tagPdfBusy = true;
+  const copies = pages.reduce((t, p) => t + p.n, 0);
+  toast(`กำลังสร้างไฟล์${what} ${copies} ใบ…`);
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true");
+  host.setAttribute("style", "position:fixed;left:-10000px;top:0;letter-spacing:normal");
+  host.innerHTML = pages.map(p => `<div class="__tq" style="width:${size.w}mm;height:${size.h}mm;overflow:hidden;background:#fff"><style>${css}</style>${p.html}</div>`).join("");
+  document.body.appendChild(host);
+  try {
+    try { await document.fonts.ready; } catch (e) {}
+    if (prep) prep(host);
+    const k = (typeof MM_TO_PX === "number") ? MM_TO_PX : 3.78;
+    const wPx = Math.round(size.w * k), hPx = Math.round(size.h * k);
+    const scale = (size.w * 16) / wPx;
+    const orient = size.w > size.h ? "landscape" : "portrait";
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: "mm", format: [size.w, size.h], orientation: orient });
+    let added = 0, failed = 0;
+    for (let i = 0; i < pages.length; i++) {
+      let png;
+      try { png = await rasterizeLabel(host.children[i], wPx, hPx, scale); }
+      catch (e) { console.error("[tags] rasterize failed", i, e); failed += pages[i].n; continue; }
+      for (let c = 0; c < pages[i].n; c++) {
+        if (added > 0) pdf.addPage([size.w, size.h], orient);
+        pdf.addImage(png, "PNG", 0, 0, size.w, size.h, "tq" + i, "FAST");
+        added++;
+      }
+    }
+    if (!added) { toast("สร้างไฟล์ไม่สำเร็จ — ลองใหม่อีกครั้ง"); return false; }
+    savePdf(pdf, filename);
+    if (failed) toast(`สร้างได้ ${added}/${copies} ใบ (${failed} ใบล้มเหลว)`);
+    return true;
+  } catch (e) {
+    console.error("[tags] pdf failed", e);
+    toast("สร้างไฟล์ไม่สำเร็จ — ลองใหม่อีกครั้ง");
+    return false;
+  } finally { host.remove(); _tagPdfBusy = false; }
 }
 
 function openPickListWindow(orders, pushToast) {
