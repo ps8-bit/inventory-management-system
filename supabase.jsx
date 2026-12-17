@@ -1158,6 +1158,15 @@ function refreshLiveData() {
     if (o != null) window._DB_PACK_ORDER_NOTES = o;
     if (v != null || n != null || o != null) window.dispatchEvent(new CustomEvent('ims-pack-change', { detail: { remote: true } }));
   });
+  // ราคาหน้าร้าน — a price the owner changed while this screen slept.
+  _rtSoon('store_prices', async () => {
+    const sp = await dbLoadState('store_prices');
+    if (sp && typeof sp === 'object') {
+      window._DB_STORE_PRICES = sp;
+      try { localStorage.setItem('ims_store_prices', JSON.stringify(sp)); } catch (e) {}
+      window.dispatchEvent(new CustomEvent('ims-store-prices-change', { detail: { remote: true } }));
+    }
+  });
 }
 let _liveFocusHooked = false;
 function _hookLiveFocusRefresh() {
@@ -1268,6 +1277,7 @@ function _subscribeImsSync() {
                     pack_progress: ['_DB_PACK_PROGRESS', 'ims-pack-change'],
                     pack_loc_notes: ['_DB_PACK_LOC_NOTES', 'ims-pack-change'],
                     pack_order_notes: ['_DB_PACK_ORDER_NOTES', 'ims-pack-change'],
+                    store_prices: ['_DB_STORE_PRICES', 'ims-store-prices-change'],
                     order_overrides: ['_DB_ORDER_OVERRIDES', 'ims-orders-change'] };
       const keys = key && map[key] ? [key] : Object.keys(map).filter(k => map[k]);
       for (const k of keys) {
@@ -1504,7 +1514,7 @@ async function retryOrdersLoad() {
 async function dbInit() {
   _setOrdersLoadState('loading');
   try {
-    const [products, orders, bundles, labels, storeSettings, auditLog, categories, locations, stockAdj, orderOverrides, wooCatalog, rolePerms, productLocs, packProgress, packLocNotes, packOrderNotes] = await Promise.all([
+    const [products, orders, bundles, labels, storeSettings, auditLog, categories, locations, stockAdj, orderOverrides, wooCatalog, rolePerms, productLocs, packProgress, packLocNotes, packOrderNotes, storePrices] = await Promise.all([
       dbLoadProducts(),
       dbLoadOrders(),
       dbLoadBundles(),
@@ -1520,7 +1530,8 @@ async function dbInit() {
       dbLoadProductLocs(),
       dbLoadState('pack_progress'),
       dbLoadState('pack_loc_notes'),
-      dbLoadState('pack_order_notes')
+      dbLoadState('pack_order_notes'),
+      dbLoadState('store_prices')
     ]);
 
     /* Hydrate global PRODUCTS array (mutated in-place so existing
@@ -1575,6 +1586,12 @@ async function dbInit() {
       window._DB_PACK_LOC_NOTES = packLocNotes;
       try { localStorage.setItem('ims_pack_loc_notes', JSON.stringify(packLocNotes)); } catch (e) {}
       window.dispatchEvent(new CustomEvent('ims-pack-change'));
+    }
+    // ราคาหน้าร้าน (owner-set shop prices) — mirrored so the price check works offline.
+    if (storePrices && typeof storePrices === 'object') {
+      window._DB_STORE_PRICES = storePrices;
+      try { localStorage.setItem('ims_store_prices', JSON.stringify(storePrices)); } catch (e) {}
+      window.dispatchEvent(new CustomEvent('ims-store-prices-change'));
     }
     if (packOrderNotes && typeof packOrderNotes === 'object') {
       window._DB_PACK_ORDER_NOTES = packOrderNotes;

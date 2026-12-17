@@ -598,7 +598,7 @@ function _tkMatchCode(code, lines) {
   if (!c) return -1;
   return lines.findIndex(l => {
     const p = _tkProduct(l.sku);
-    return l.sku.toLowerCase() === c || (p && p.barcode && String(p.barcode).toLowerCase() === c);
+    return l.sku.toLowerCase() === scanToSku(c).toLowerCase() || (p && p.barcode && String(p.barcode).toLowerCase() === c);
   });
 }
 /* ── phase 3: watermarked, camera-first task photos ──

@@ -1421,7 +1421,13 @@ function Inbound({ goTo, pushToast }) {
   const submitScan = (override) => {
     const code = (override ?? scan).trim();
     if (!code) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === code.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(code).toLowerCase());
+    if (!p && isDeadTagCode(code)) {
+      if (typeof playScanErrorBeep === "function") playScanErrorBeep();
+      pushToast("รหัสป้าย " + code + " ไม่ตรงกับสินค้าในระบบแล้ว (สินค้าถูกเปลี่ยนรหัสหรือลบ) — พิมพ์ป้ายใหม่");
+      setScan("");
+      return;
+    }
     if (!p) {
       /* Unknown SKU → check the WooCommerce reference catalog. An exact match
          prefills the quick-register form (no typing). */
@@ -2606,7 +2612,7 @@ function IssueModal({ onClose, onSubmit, presetSkus, pushToast }) {
   const submitScan = (code) => {
     const s = String(code ?? scan).trim();
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) {
       if (typeof playScanErrorBeep === "function") playScanErrorBeep();
       toast("ไม่พบ SKU: " + s);
@@ -4155,7 +4161,7 @@ function ProductDrawer({ product, onClose, pushToast }) {
 
   // Print a scannable Code 128 barcode label (50×30mm) for this SKU.
   const printBarcode = () => {
-    const svg = (typeof barcodeSvgMarkup === "function") ? barcodeSvgMarkup(product.sku, { height: 80, moduleWidth: 2 }) : "";
+    const svg = typeof scannableBarcodeSvg === "function" ? scannableBarcodeSvg(product.sku, { w: 50, h: 30 }, 13).svg : "";
     const safe = escHtml;
     const w = window.open("", "_blank", "width=480,height=320");
     if (!w) { (pushToast || (() => {}))("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
@@ -4165,7 +4171,7 @@ function ProductDrawer({ product, onClose, pushToast }) {
         html,body { margin:0; padding:0; }
         body { font-family:'IBM Plex Mono',monospace; text-align:center; padding:2.5mm 2mm; }
         .name { font-size:10px; line-height:1.2; max-height:2.4em; overflow:hidden; margin-bottom:1mm; }
-        .bc svg { width:auto; max-width:46mm; height:13mm; display:block; margin:0 auto; }
+        .bc svg { display:block; margin:0 auto; }
         .sku { font-size:13px; font-weight:600; letter-spacing:1px; margin-top:1mm; }
       </style></head>
       <body onload="window.focus();window.print();">
@@ -4723,7 +4729,7 @@ function StockAdjustModal({ product, onClose, onApply, pushToast }) {
   const submitScan = (code) => {
     const s = String(code ?? scan).trim();
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) {
       if (typeof playScanErrorBeep === "function") playScanErrorBeep();
       toast("ไม่พบ SKU: " + s);
@@ -5371,7 +5377,7 @@ function LocationDrawer({ loc, onClose, onDelete, highlightSku }) {
     if (e.key !== "Enter") return;
     const q = addQ.trim().toLowerCase();
     if (!q) return;
-    const exact = PRODUCTS.find(p => String(p.sku || "").toLowerCase() === q);
+    const exact = PRODUCTS.find(p => String(p.sku || "").toLowerCase() === scanToSku(q).toLowerCase());
     const res = searchProductsForLocation(addQ, 2);
     const hit = exact || (res.hits.length === 1 ? res.hits[0] : null);
     if (!hit) return;
@@ -5385,7 +5391,7 @@ function LocationDrawer({ loc, onClose, onDelete, highlightSku }) {
   const onCamScan = (code) => {
     const q = String(code || "").trim();
     if (!q) return;
-    const exact = PRODUCTS.find(x => String(x.sku || "").toLowerCase() === q.toLowerCase());
+    const exact = PRODUCTS.find(x => String(x.sku || "").toLowerCase() === scanToSku(q).toLowerCase());
     const res = searchProductsForLocation(q, 2);
     const p = exact || (res.hits.length === 1 ? res.hits[0] : null);
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); toast("ไม่พบ SKU: " + q); return; }
@@ -5847,14 +5853,14 @@ function QuickSellModal({ onClose, pushToast }) {
   const onSearchKey = (e) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const exact = PRODUCTS.find(p => p.sku.toLowerCase() === lq);   // keyboard-wedge scanner
+    const exact = PRODUCTS.find(p => p.sku.toLowerCase() === scanToSku(lq).toLowerCase());   // keyboard-wedge scanner
     if (exact) { add(exact.sku); return; }
     if (hits.length === 1) { add(hits[0].sku); return; }
     if (lq && !hits.length) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); toast("ไม่พบสินค้า: " + q.trim()); }
   };
   const onCamScan = (code) => {
     const c = String(code || "").trim();
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === c.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(c).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); toast("ไม่พบ SKU: " + c); return; }
     add(p.sku);
   };
@@ -6635,7 +6641,7 @@ function StockTake({ pushToast }) {
   const submitScan = (override) => {
     const code = (override ?? scan).trim();
     if (!code) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === code.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(code).toLowerCase());
     setScan("");
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(`ไม่พบ SKU: ${code}`); return; }
     if (typeof playScanBeep === "function") playScanBeep();
@@ -6907,14 +6913,14 @@ function ProductFinder({ pushToast, goTo, focus }) {
     const s = String(code || "").trim();
     setCamOpen(false);
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast("ไม่พบสินค้า: " + s); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     setQ(p.sku);
     setSelectedSku(p.sku);
   };
   const onSearchEnter = () => {
-    const exact = PRODUCTS.find(x => x.sku.toLowerCase() === q.trim().toLowerCase());
+    const exact = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(q).toLowerCase());
     if (exact) { setSelectedSku(exact.sku); return; }
     if (res.hits.length === 1) setSelectedSku(res.hits[0].sku);
   };

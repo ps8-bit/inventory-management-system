@@ -9,6 +9,7 @@ const ALL_NAV = [
   { id: "outbound",  label: "จัดส่งสินค้า",    icon: Icons.Out,     group: "ops"   },
   { id: "pack",      label: "แพ็คสินค้า",      icon: Icons.Pack,    group: "ops"   },
   { id: "finder",    label: "ค้นหาสินค้า",     icon: Icons.Search,  group: "ops"   },
+  { id: "storeprice", label: "ราคาหน้าร้าน",    icon: Icons.Tag,     group: "ops"   },
   { id: "inventory", label: "สินค้าคงคลัง",    icon: Icons.Box,     group: "stock" },
   { id: "stocktake", label: "ตรวจนับสต็อก",    icon: Icons.Clipboard, group: "stock" },
   { id: "locations", label: "ตำแหน่งจัดเก็บ",  icon: Icons.Map,     group: "stock" },
@@ -37,6 +38,7 @@ const CRUMB_MAP = {
   outbound: "จัดส่งสินค้า",
   pack: "แพ็คสินค้า",
   finder: "ค้นหาสินค้า",
+  storeprice: "ราคาหน้าร้าน",
   inventory: "สินค้าคงคลัง",
   stocktake: "ตรวจนับสต็อก",
   locations: "ตำแหน่งจัดเก็บ",
@@ -1127,6 +1129,7 @@ function App({ user, onLogout, onSwitchUser }) {
           {page === "pack"      && <PackQueue pushToast={pushToast} goTo={goTo} user={user} focus={focusFor("pack")}/>}
           {page === "pack-home" && typeof PackHome === "function" && <PackHome goTo={goTo} user={user}/>}
           {page === "finder"    && <ProductFinder pushToast={pushToast} goTo={goTo} focus={focusFor("finder")}/>}
+          {page === "storeprice" && typeof StorePricePage === "function" && <StorePricePage pushToast={pushToast} focus={focusFor("storeprice")}/>}
           {page === "inventory" && <Inventory pushToast={pushToast} density={t.density} goTo={goTo} focus={focusFor("inventory")}/>}
           {page === "stocktake" && <StockTake pushToast={pushToast}/>}
           {page === "tasks" && typeof TeamTasks === "function" && <TeamTasks pushToast={pushToast}/>}
