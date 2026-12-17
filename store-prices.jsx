@@ -141,17 +141,27 @@ async function spEditOne(p, pushToast) {
 
 /* Tag size picker — one per device, remembered. */
 function TagSizePicker({ value, onChange, mobile }) {
-  // Eight sizes don't fit a segmented control on desktop — a dropdown does.
+  // Most-printed sizes first. Read once per mount so the list doesn't jump
+  // under the finger; it reorders the next time the picker opens.
+  const [sizes] = useStateSP(() => (typeof priceTagSizesByUse === "function" ? priceTagSizesByUse() : PRICE_TAG_SIZES));
+  const rowRef = useRefSP(null);
+  // The chosen size can sit off-screen in the chip row — bring it into view.
+  useEffectSP(() => {
+    const row = rowRef.current;
+    const on = row && row.querySelector(".m-chip.on");
+    if (on) row.scrollLeft += on.getBoundingClientRect().left - row.getBoundingClientRect().left - 12;
+  }, [value]);
+  // Fifteen sizes don't fit a segmented control on desktop — a dropdown does.
   if (!mobile) return (
     <select className="input" value={value} onChange={e => { setPriceTagSize(e.target.value); onChange(e.target.value); }}
       style={{ width: "auto", padding: "6px 10px", fontSize: 13 }}>
-      {PRICE_TAG_SIZES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+      {sizes.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
     </select>
   );
   return (
-    <div className={mobile ? "m-chips-scroll" : "seg"} style={mobile ? { marginBottom: 0 } : undefined}>
-      {PRICE_TAG_SIZES.map(s => (
-        <button key={s.id} type="button" className={(mobile ? "m-chip" : "") + (value === s.id ? " on" : "")}
+    <div ref={rowRef} className="m-chips-scroll" style={{ marginBottom: 0 }}>
+      {sizes.map(s => (
+        <button key={s.id} type="button" className={"m-chip" + (value === s.id ? " on" : "")}
           onClick={() => { setPriceTagSize(s.id); onChange(s.id); }}>{s.label}</button>
       ))}
     </div>
