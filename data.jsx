@@ -5162,8 +5162,10 @@ function scanToSku(code) {
 const PRICE_TAG_SIZES = [
   { id: "30x20",   w: 30,  h: 20,  label: "30 × 20 มม.", tiny: true },
   { id: "32x25",   w: 32,  h: 25,  label: "32 × 25 มม.", tiny: true },
+  { id: "32x25x3", w: 32,  h: 25,  label: "32 × 25 มม. · 3 ดวง/แถว", tiny: true, cols: 3, gap: 2, edge: 2 },
   { id: "40x20",   w: 40,  h: 20,  label: "40 × 20 มม.", tiny: true },
   { id: "40x30",   w: 40,  h: 30,  label: "40 × 30 มม." },
+  { id: "40x30x2", w: 40,  h: 30,  label: "40 × 30 มม. · 2 ดวง/แถว", cols: 2, gap: 2, edge: 1.5 },
   { id: "40x40",   w: 40,  h: 40,  label: "40 × 40 มม." },
   { id: "50x30",   w: 50,  h: 30,  label: "50 × 30 มม." },
   { id: "60x40",   w: 60,  h: 40,  label: "60 × 40 มม." },
@@ -5171,7 +5173,12 @@ const PRICE_TAG_SIZES = [
   { id: "100x75",  w: 100, h: 75,  label: "100 × 75 มม." },
   { id: "100x100", w: 100, h: 100, label: "100 × 100 มม." },
   { id: "100x150", w: 100, h: 150, label: "100 × 150 มม." },
-  { id: "100x180", w: 100, h: 180, label: "100 × 180 มม." }
+  { id: "100x180", w: 100, h: 180, label: "100 × 180 มม." },
+  // Cut sheets: a 100×150 shipping-label page holding a grid of small tags with
+  // dashed cut lines — for shops with only the ใบปะหน้า printer and roll.
+  { id: "s150-33x25", w: 100 / 3, h: 25, label: "แผ่น 100 × 150 · ป้าย 33 × 25 (18 ดวง)", tiny: true, cols: 3, rows: 6, cut: true },
+  { id: "s150-50x30", w: 50, h: 30, label: "แผ่น 100 × 150 · ป้าย 50 × 30 (10 ดวง)", cols: 2, rows: 5, cut: true },
+  { id: "s150-50x50", w: 50, h: 50, label: "แผ่น 100 × 150 · ป้าย 50 × 50 (6 ดวง)", cols: 2, rows: 3, cut: true }
 ];
 const PRICE_TAG_DEFAULT = "40x30";
 const PRICE_TAG_SIZE_LS = "ims_price_tag_size";
@@ -5244,7 +5251,7 @@ function printPriceTags(items, pushToast, opts) {
   const bcH = Math.max(5, Math.min(base * 0.27, 22)).toFixed(1);
   let squeezed = 0;
   const tags = [];
-  const pages = [];   // one entry per distinct tag + its copy count (phone PDF)
+  const pages = [];   // phone PDF: [{ html, n }], one per run of identical pages
   priced.forEach(it => {
     const n = Math.max(1, Math.min(200, parseInt(it.copies, 10) || 1));
     const price = storePriceOf(it.sku, map);
@@ -5257,18 +5264,50 @@ function printPriceTags(items, pushToast, opts) {
       : `<div class="name">${safe(it.name || "")}</div>`;
     const one = `<div class="tag${tiny ? " tiny" : ""}">${nameEl}<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div><div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
     for (let i = 0; i < n; i++) tags.push(one);
-    pages.push({ html: one, n });
   });
+  /* Multi-across rolls (cols > 1: 2 or 3 tags side by side on one liner, the
+     common 32×25 ×3 / 40×30 ×2 rolls): one printed page = one ROW. Copies fill
+     across in order; a short last row leaves its cells blank. w/h stay the size
+     of ONE tag (the barcode fit is per tag); the page is the whole row,
+     edge + tags + gaps + edge. */
+  const cols = Math.max(1, size.cols || 1);
+  const gap = size.gap || 0, edge = size.edge || 0;
+  /* Cut sheets (rows set): cols × rows tags tile the page edge to edge, dashed
+     cut lines between them; a short last sheet is padded with blank cells so
+     its cut lines stay whole. */
+  const per = size.rows ? cols * size.rows : cols;
+  const PW = size.rows ? +(cols * W).toFixed(2) : cols > 1 ? +(2 * edge + cols * W + (cols - 1) * gap).toFixed(2) : W;
+  const PH = size.rows ? +(size.rows * H).toFixed(2) : H;
+  const sheets = [];
+  if (size.rows) {
+    for (let i = 0; i < tags.length; i += per) {
+      const cells = tags.slice(i, i + per);
+      while (cells.length < per) cells.push(`<div class="tag blank"></div>`);
+      sheets.push(`<div class="sheet">${cells.join("")}</div>`);
+    }
+  } else if (cols > 1) {
+    for (let i = 0; i < tags.length; i += cols) sheets.push(`<div class="row">${tags.slice(i, i + cols).join("")}</div>`);
+  } else sheets.push(...tags);
+  // Phone PDF: runs of identical pages are rasterised once.
+  sheets.forEach(h => { const last = pages[pages.length - 1]; if (last && last.html === h) last.n++; else pages.push({ html: h, n: 1 }); });
   // Rules shared by the print window (P = "") and the phone PDF (P scopes them
   // to the off-screen host so they can't touch the app).
-  const tagCss = (P) => `${P}.tag{width:${W}mm;height:${H}mm;box-sizing:border-box;padding:${pad}mm 0.6mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;page-break-after:always;break-after:page;background:#fff;color:#000;font-family:'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',Tahoma,sans-serif}
+  const tagCss = (P) => `${P}.tag{width:${+W.toFixed(3)}mm;height:${H}mm;box-sizing:border-box;padding:${pad}mm 0.6mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;page-break-after:always;break-after:page;background:#fff;color:#000;font-family:'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',Tahoma,sans-serif}
 ${P}.tag:last-child{page-break-after:auto;break-after:auto}
 ${P}.name{font-size:${pt(0.235, 5.5)}pt;line-height:1.18;max-height:${(1.18 * nameLines).toFixed(2)}em;overflow:hidden;width:calc(100% - ${(pad * 2).toFixed(1)}mm);word-break:break-word${tiny ? ";white-space:nowrap" : ""}}
 ${P}.name.skuname{font-family:'IBM Plex Mono','Sarabun',monospace;font-weight:600;letter-spacing:0.3px;white-space:normal;word-break:break-all;max-height:2.4em}
 ${P}.price{font-size:${pt(0.6, 10)}pt;font-weight:800;line-height:1;letter-spacing:-0.02em;white-space:nowrap}
 ${P}.price .cur{font-size:0.6em;font-weight:700;margin-right:0.5mm;vertical-align:0.18em}
 ${P}.bc{display:flex;justify-content:center}
-${P}.sku{font-family:'IBM Plex Mono','Sarabun',monospace;font-size:${pt(0.2, 5)}pt;letter-spacing:0.5px;line-height:1.1;max-width:calc(100% - 2mm);word-break:break-all}`;
+${P}.sku{font-family:'IBM Plex Mono','Sarabun',monospace;font-size:${pt(0.2, 5)}pt;letter-spacing:0.5px;line-height:1.1;max-width:calc(100% - 2mm);word-break:break-all}
+${P}.row{width:${PW}mm;height:${H}mm;box-sizing:border-box;padding:0 ${edge}mm;display:flex;gap:${gap}mm;overflow:hidden;background:#fff;page-break-after:always;break-after:page}
+${P}.row:last-child{page-break-after:auto;break-after:auto}
+${P}.row .tag{flex:none;page-break-after:auto;break-after:auto}
+${P}.sheet{width:${PW}mm;height:${PH}mm;display:grid;grid-template-columns:repeat(${cols},${+W.toFixed(3)}mm);grid-auto-rows:${H}mm;overflow:hidden;background:#fff;page-break-after:always;break-after:page}
+${P}.sheet:last-child{page-break-after:auto;break-after:auto}
+${P}.sheet .tag{page-break-after:auto;break-after:auto;border-right:0.3mm dashed #000;border-bottom:0.3mm dashed #000}
+${P}.sheet .tag:nth-child(${cols}n){border-right:0}
+${P}.sheet .tag:nth-child(n+${per - cols + 1}){border-bottom:0}`;
   const fitNamesIn = (root) => {
     const t = root.querySelectorAll(".tiny .name");
     for (let i = 0; i < t.length; i++) {
@@ -5289,7 +5328,7 @@ ${P}.sku{font-family:'IBM Plex Mono','Sarabun',monospace;font-size:${pt(0.2, 5)}
      PDF and open it in the in-app viewer (✕ ปิด / พิมพ์ / แชร์) — the same path
      ใบปะหน้า uses. */
   if (!target && _phonePrint()) {
-    _tagPagesToPdf(pages, tagCss(".__tq "), size, `price-tags_${size.id}.pdf`, pushToast, "ป้ายราคา", fitNamesIn).then(ok => { if (ok) warn(); });
+    _tagPagesToPdf(pages, tagCss(".__tq "), { w: PW, h: PH }, `price-tags_${size.id}.pdf`, pushToast, "ป้ายราคา", fitNamesIn).then(ok => { if (ok) warn(); });
     return;
   }
   const w = target || window.open("", "_blank", "width=520,height=420");
@@ -5297,13 +5336,13 @@ ${P}.sku{font-family:'IBM Plex Mono','Sarabun',monospace;font-size:${pt(0.2, 5)}
   const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}}`;
   w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ป้ายราคา</title>
 <style>
-@page{size:${W}mm ${H}mm;margin:0}
+@page{size:${PW}mm ${PH}mm;margin:0}
 html,body{margin:0;padding:0;background:#fff;color:#000}
 body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 ${tagCss("")}
-@media screen{body{background:#eee;padding:12px}.tag{margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.2)}}
+@media screen{body{background:#eee;padding:12px}body>.tag,.row,.sheet{margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.2)}.row .tag{outline:1px dashed #ccc}}
 </style><script>${fitNames}</script></head>
-<body onload="fitNames();${target ? "" : "window.focus();setTimeout(function(){window.print();},250);"}">${tags.join("")}</body></html>`);
+<body onload="fitNames();${target ? "" : "window.focus();setTimeout(function(){window.print();},250);"}">${sheets.join("")}</body></html>`);
   w.document.close();
   warn();
 }
