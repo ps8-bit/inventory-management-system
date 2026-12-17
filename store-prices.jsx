@@ -70,11 +70,14 @@ function spAgo(iso) {
 async function spPrintWithCopies(products, pushToast, single) {
   if (!products.length) return;
   let copies = 1;
+  const size = priceTagSize(), per = priceTagPerPage(size), word = priceTagPageWord(size);
   if (typeof askForm === "function") {
     const r = await askForm({
       title: single ? "พิมพ์ป้ายราคา" : `พิมพ์ป้ายราคา ${products.length} รายการ`,
-      message: `ขนาดป้าย ${priceTagSize().label} — เปลี่ยนได้ที่ปุ่มขนาดป้าย`,
-      fields: [{ key: "n", label: single ? "จำนวนป้าย" : "จำนวนป้ายต่อสินค้า", value: "1", type: "number" }],
+      message: `ขนาดป้าย ${size.label} — เปลี่ยนได้ที่ปุ่มขนาดป้าย` + (per > 1 ? ` · 1 ${word} = ${per} ดวง${single ? "" : " (สินค้าทุกตัวเรียงต่อกันในแผ่นเดียวกัน)"}` : ""),
+      // One product on a sheet/row size starts at a full page — 1 would print
+      // one tag and leave the rest of the label blank.
+      fields: [{ key: "n", label: single ? "จำนวนป้าย" : "จำนวนป้ายต่อสินค้า", value: String(single ? per : 1), type: "number" }],
       okLabel: "พิมพ์"
     });
     if (!r) return;
@@ -385,8 +388,13 @@ function StorePricePage({ pushToast, focus }) {
 /* ─────────────────────────── MOBILE ─────────────────────────── */
 function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
   const images = typeof useProductImages === "function" ? useProductImages() : {};
-  const [copies, setCopies] = useStateSP(1);
   const [sizeId, setSizeId] = useStateSP(() => priceTagSize().id);
+  const tagSize = PRICE_TAG_SIZES.find(s => s.id === sizeId) || priceTagSize();
+  const per = priceTagPerPage(tagSize), word = priceTagPageWord(tagSize);
+  // Starts at one full sheet/row; picking another size resets to its full page.
+  const [copies, setCopies] = useStateSP(() => per);
+  const pickSize = (id) => { setSizeId(id); setCopies(priceTagPerPage(PRICE_TAG_SIZES.find(s => s.id === id))); };
+  const pages = Math.ceil(copies / per), blanks = pages * per - copies;
   const price = storePriceOf(p.sku, map);
   const ent = storePriceEntry(p.sku, map);
   const url = typeof resolveProductImage === "function" ? resolveProductImage(p.sku, images) : "";
@@ -424,15 +432,27 @@ function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
           {price !== null && (
             <div>
               <div style={{ fontSize: 13, marginBottom: 6 }}>ขนาดป้าย</div>
-              <TagSizePicker value={sizeId} onChange={setSizeId} mobile/>
+              <TagSizePicker value={sizeId} onChange={pickSize} mobile/>
             </div>
           )}
           {price !== null && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 13, flex: 1 }}>จำนวนป้าย</span>
-              <button className="m-action" aria-label="ลด" onClick={() => setCopies(c => Math.max(1, c - 1))}>−</button>
-              <span className="tnum" style={{ minWidth: 28, textAlign: "center", fontWeight: 700, fontSize: 16 }}>{copies}</span>
-              <button className="m-action" aria-label="เพิ่ม" onClick={() => setCopies(c => Math.min(200, c + 1))}>+</button>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontSize: 13, flex: 1 }}>จำนวนป้าย</span>
+                <button className="m-action" aria-label="ลด" onClick={() => setCopies(c => Math.max(1, c - 1))}>−</button>
+                <span className="tnum" style={{ minWidth: 28, textAlign: "center", fontWeight: 700, fontSize: 16 }}>{copies}</span>
+                <button className="m-action" aria-label="เพิ่ม" onClick={() => setCopies(c => Math.min(200, c + 1))}>+</button>
+              </div>
+              {per > 1 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, color: blanks ? "var(--warning)" : "var(--muted)", flex: 1, minWidth: 0 }}>
+                    {pages} {word} · {word}ละ {per} ดวง{blanks ? ` · ว่าง ${blanks} ช่อง` : " · เต็มพอดี"}
+                  </span>
+                  {blanks > 0
+                    ? <button type="button" className="m-chip on" onClick={() => setCopies(Math.min(200, pages * per))}>เติมให้เต็ม{word}</button>
+                    : <button type="button" className="m-chip" onClick={() => setCopies(c => Math.min(200, c + per))}>+1 {word}</button>}
+                </div>
+              )}
             </div>
           )}
         </div>

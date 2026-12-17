@@ -5197,6 +5197,15 @@ function setPriceTagSize(id) {
    Returns { value, isTag, x, widthMm }. */
 const PRICE_TAG_X_STEPS = [0.5, 0.375, 0.25];
 const PRICE_TAG_QUIET = 10;
+/* Tags on one printed page (a cut sheet: cols × rows; a multi-across roll: one
+   row) and what to call that page — the copies pickers default to one full page
+   so a sheet never comes out with one tag and five blanks. */
+function priceTagPerPage(size) {
+  const s = size || priceTagSize();
+  return Math.max(1, s.cols || 1) * Math.max(1, s.rows || 1);
+}
+function priceTagPageWord(size) { return (size && size.rows) ? "แผ่น" : "แถว"; }
+
 function priceTagCode(sku, size) {
   const avail = size.w - 1.2; // 0.6 mm clear of each label edge
   const fit = (value) => {
@@ -5657,5 +5666,5 @@ Object.assign(window, {
   loadOfflineQueue, enqueueOfflineWrite, flushOfflineQueue,
   escHtml, printBarcodeLabels, openPickListWindow,
   STORE_PRICES_KEY, loadStorePrices, canEditStorePrices, storePriceOf, storePriceEntry, fmtStorePrice, parseStorePriceInput, setStorePrices,
-  PRICE_TAG_SIZES, priceTagSize, setPriceTagSize, priceTagCode, printPriceTags, tagCodeOf, scanToSku, isDeadTagCode, scannableBarcodeSvg
+  PRICE_TAG_SIZES, priceTagSize, setPriceTagSize, priceTagPerPage, priceTagPageWord, priceTagCode, printPriceTags, tagCodeOf, scanToSku, isDeadTagCode, scannableBarcodeSvg
 });
