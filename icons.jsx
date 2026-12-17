@@ -74,9 +74,23 @@ const CODE128_PATTERNS = [
   "11011110110","11110110110","10101111000","10100011110","10001011110","10111101000","10111100010","11110101000","11110100010","10111011110",
   "10111101110","11101011110","11110101110","11010000100","11010010000","11010011100","1100011101011"
 ];
-// Module string for Code 128-B: Start-B(104) + chars + checksum + Stop(106).
+// Module string for Code 128: Start-B(104) + chars + checksum + Stop(106).
+// An all-digit value of even length (4+) uses subset C instead — two digits per
+// symbol, so it prints about half as wide. Scanners return the same digits.
 function code128Modules(value) {
   const s = String(value == null ? "" : value);
+  if (/^\d{4,}$/.test(s) && s.length % 2 === 0) {
+    const cc = [105];                   // Start C
+    let sumC = 105;
+    for (let i = 0; i < s.length; i += 2) {
+      const v = parseInt(s.substr(i, 2), 10);
+      cc.push(v);
+      sumC += v * (i / 2 + 1);
+    }
+    cc.push(sumC % 103);
+    cc.push(106);
+    return cc.map(c => CODE128_PATTERNS[c]).join("");
+  }
   let sum = 104;                      // Start B
   const codes = [104];
   for (let i = 0; i < s.length; i++) {

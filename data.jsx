@@ -240,6 +240,23 @@ async function renameProductSku(oldSku, newSku) {
       if (typeof _writeProductImage === "function") _writeProductImage(from, null);
     }
   }
+  /* ราคาหน้าร้าน is keyed by sku in app_state, not FK-linked — carry it across.
+     Only the owner may write store_prices (store-prices-owner-only.sql), so a
+     manager's rename can't move it: say so instead of losing it silently. Old
+     price tags encode the OLD sku (or its tag code) and stop scanning either way. */
+  if (typeof storePriceOf === "function" && storePriceOf(from) !== null) {
+    const price = storePriceOf(from);
+    let moved = false;
+    if (canEditStorePrices()) {
+      const r = await setStorePrices({ [finalSku]: price, [from]: null }, (window.__currentUser && window.__currentUser.name) || "");
+      moved = !!(r && r.ok);
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("ims-toast", { detail: moved
+        ? `ย้ายราคาหน้าร้าน ฿${fmtStorePrice(price)} ไปที่ ${finalSku} แล้ว — พิมพ์ป้ายราคาใหม่ (ป้ายเดิมสแกนไม่ได้แล้ว)`
+        : `${finalSku} ยังไม่มีราคาหน้าร้าน (เดิม ฿${fmtStorePrice(price)}) — ให้เจ้าของร้านตั้งราคาและพิมพ์ป้ายใหม่` }));
+    } catch (e) {}
+  }
   _persistProductsLocal();   // also fires ims-products-change
   return { ok: true, sku: finalSku };
 }
@@ -1787,7 +1804,8 @@ function rememberReceiveLoc(loc) {
    as the barcode, so a keyboard-wedge scan into the input resolves too.
    Ranked exact SKU → prefix → substring. Returns { hits, total }. */
 function searchProductsForLocation(query, limit = 12) {
-  const lq = String(query || "").trim().toLowerCase();
+  // A scanned price-tag code (รหัสป้าย) searches as the SKU it stands for.
+  const lq = scanToSku(query).toLowerCase();
   if (!lq) return { hits: [], total: 0 };
   const rank = (p) => {
     const sku = String(p.sku || "").toLowerCase();
@@ -2506,12 +2524,12 @@ const ROLES = [
 /* "adjust" is a mobile-menu-only id (no ALL_NAV entry, so it can never appear
    in the desktop sidebar) — it gates the MMore ปรับสต็อก row per role. */
 const ROLE_NAV = {
-  admin:   ["dashboard","tasks","inbound","outbound","pack","finder","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","users","layout","history","settings"],
-  manager: ["dashboard","tasks","inbound","outbound","pack","finder","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","history","settings"],
-  staff:   ["dashboard","inbound","outbound","pack","finder","inventory","stocktake","adjust","locations","bundles","labels","tracking","handheld"],
+  admin:   ["dashboard","tasks","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","users","layout","history","settings"],
+  manager: ["dashboard","tasks","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","history","settings"],
+  staff:   ["dashboard","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","bundles","labels","tracking","handheld"],
   // พนักงานแพ็ค — the แพ็คสินค้า page only (desktop sidebar AND mobile: no home/tabs).
   packer:  ["pack"],
-  viewer:  ["dashboard","finder","inventory","locations","bundles","labels","tracking","analytics"]
+  viewer:  ["dashboard","finder","storeprice","inventory","locations","bundles","labels","tracking","analytics"]
 };
 
 /* ── Capabilities (admin-customizable per role) ──
@@ -4944,7 +4962,9 @@ function printBarcodeLabels(items, pushToast) {
   const w = window.open("", "_blank", "width=480,height=320");
   if (!w) { if (typeof pushToast === "function") pushToast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
   const labels = filtered.map((item, idx) => {
-    const svg = (typeof barcodeSvgMarkup === "function") ? barcodeSvgMarkup(item.sku, { height: 80, moduleWidth: 2 }) : "";
+    // Whole-dot bars + tag code for SKUs too long for 50 mm (see priceTagCode) —
+    // a squeezed long SKU used to print bars thinner than the head can draw.
+    const svg = scannableBarcodeSvg(item.sku, { w: 50, h: 30 }, 13).svg;
     const isLast = idx === filtered.length - 1;
     return `<div class="label${isLast ? " last" : ""}"><div class="name">${safe(item.name)}</div><div class="bc">${svg}</div><div class="sku">${safe(item.sku)}</div></div>`;
   }).join("");
@@ -4956,11 +4976,300 @@ body{font-family:'IBM Plex Mono',monospace}
 .label{width:50mm;height:30mm;overflow:hidden;padding:2.5mm 2mm;box-sizing:border-box;text-align:center;page-break-after:always}
 .label:last-child,.label.last{page-break-after:auto}
 .name{font-size:10px;line-height:1.2;max-height:2.4em;overflow:hidden;margin-bottom:1mm}
-.bc svg{width:auto;max-width:46mm;height:13mm;display:block;margin:0 auto}
+.bc svg{display:block;margin:0 auto}
 .sku{font-size:13px;font-weight:600;letter-spacing:1px;margin-top:1mm}
 </style></head>
 <body onload="window.focus();window.print();">${labels}</body></html>`);
   w.document.close();
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   ราคาหน้าร้าน (storefront prices) — 2026-12-17
+   The owner keys the walk-in shop price per SKU; staff look it up (name / SKU /
+   scan) and print small price tags with a barcode to stick on the product.
+   Deliberately NOT products.price: that is the online ราคาขาย the catalog,
+   analytics and ขายออก already use, and the shop price can differ from it.
+
+   Stored as ONE app_state blob "store_prices" shaped
+     { "<sku>": { price, by, at } | null }
+   written per-SKU through merge_app_state (so two edits never clobber each
+   other). merge can only ADD keys, so a cleared price is a null tombstone that
+   readers ignore — same model as pack_loc_notes. OWNER (admin) ONLY to write:
+   supabase/store-prices-owner-only.sql adds the key to the admin-only list in
+   the app_state RLS; everyone signed in can read it.
+   ═══════════════════════════════════════════════════════════════════ */
+const STORE_PRICES_KEY = "store_prices";
+const STORE_PRICES_LS = "ims_store_prices";
+function loadStorePrices() {
+  let m = window._DB_STORE_PRICES;
+  if (!m || typeof m !== "object") {
+    try { m = JSON.parse(localStorage.getItem(STORE_PRICES_LS) || "null"); } catch (e) { m = null; }
+  }
+  return (m && typeof m === "object") ? m : {};
+}
+function _storePricesMirror(map) {
+  window._DB_STORE_PRICES = map;
+  try { localStorage.setItem(STORE_PRICES_LS, JSON.stringify(map)); } catch (e) {}
+  window.dispatchEvent(new CustomEvent("ims-store-prices-change"));
+}
+function canEditStorePrices() {
+  const u = window.__currentUser;
+  return !!u && u.role === "admin";
+}
+/* The shop price of a SKU, or null when the owner hasn't set one. */
+function storePriceOf(sku, map) {
+  const e = (map || loadStorePrices())[sku];
+  const n = e && Number(e.price);
+  return (e && Number.isFinite(n) && n >= 0) ? n : null;
+}
+function storePriceEntry(sku, map) {
+  const e = (map || loadStorePrices())[sku];
+  return (e && Number.isFinite(Number(e.price))) ? e : null;
+}
+/* "1,290" / "89.50" — whole baht without decimals, otherwise two places. */
+function fmtStorePrice(n) {
+  const v = Number(n) || 0;
+  return Number.isInteger(v)
+    ? v.toLocaleString("th-TH")
+    : v.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+/* Text typed into a price box → number, null (= clear) or undefined (invalid). */
+function parseStorePriceInput(s) {
+  const t = String(s == null ? "" : s).replace(/[,\s฿]/g, "");
+  if (!t) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return undefined;
+  const n = Number(t);
+  return (Number.isFinite(n) && n <= 10000000) ? n : undefined;
+}
+/* Set / clear several shop prices in ONE verified write.
+   patch: { sku: number | null }. Optimistic, then rolled back to exactly the
+   previous map if the server refuses (same rule as saveLocTree / shelf notes). */
+async function setStorePrices(patch, by) {
+  if (!canEditStorePrices()) {
+    window.dispatchEvent(new CustomEvent("ims-toast", { detail: "เฉพาะเจ้าของร้านเท่านั้นที่ตั้งราคาหน้าร้านได้" }));
+    return { ok: false };
+  }
+  const prev = loadStorePrices();
+  const at = new Date().toISOString();
+  const recs = {};
+  const changes = [];
+  Object.keys(patch || {}).forEach(sku => {
+    if (!sku) return;
+    const v = patch[sku];
+    const was = storePriceOf(sku, prev);
+    const next = (v === null || v === undefined || v === "") ? null : Number(v);
+    if (next !== null && !(Number.isFinite(next) && next >= 0)) return;
+    if (was === next) return; // unchanged — don't log or write it
+    recs[sku] = next === null ? null : { price: next, by: by || "", at };
+    changes.push({ label: sku, from: was === null ? "" : "฿" + fmtStorePrice(was), to: next === null ? "ลบราคา" : "฿" + fmtStorePrice(next) });
+  });
+  if (!changes.length) return { ok: true, count: 0 };
+  _storePricesMirror({ ...prev, ...recs });
+  let res = null;
+  try {
+    if (typeof dbMergeState === "function") res = await dbMergeState(STORE_PRICES_KEY, recs);
+    if (res === null && typeof dbSaveState === "function") res = await dbSaveState(STORE_PRICES_KEY, { ...prev, ...recs });
+  } catch (e) { res = { error: String((e && e.message) || e) }; }
+  if (!res || res.error) {
+    _storePricesMirror(prev);
+    _blobWriteFailed("ราคาหน้าร้าน", (res && res.error) || "");
+    return { ok: false };
+  }
+  if (typeof recordChange === "function") {
+    recordChange({
+      entity: "product", entityId: changes.length === 1 ? changes[0].label : undefined,
+      action: changes.length === 1 ? "update" : "bulk-update",
+      summary: changes.length === 1
+        ? `ราคาหน้าร้าน ${changes[0].label}: ${changes[0].to}`
+        : `ตั้งราคาหน้าร้าน ${changes.length} รายการ`,
+      count: changes.length,
+      changes
+    });
+  }
+  return { ok: true, count: changes.length };
+}
+
+/* ── รหัสป้าย (short tag code) ──
+   A Code 128 barcode can only scan if each bar is at least 2 printer dots wide
+   (0.25 mm on the 203 dpi label printers almost every shop uses). Our SKUs run
+   up to 21 characters — 71.5 mm of barcode at that width — so on a 30–60 mm tag
+   the SKU itself can't be printed as a working barcode. Those tags carry a
+   10-digit code instead: "29" (the GS1 range reserved for in-store codes) + an
+   8-digit hash of the SKU, printed in Code 128-C (27.5 mm). It is derived from
+   the SKU, so there is nothing to store or sync, and every device resolves it.
+   scanToSku() turns a scanned tag code back into the SKU; EVERY scan funnel
+   calls it (camera + keyboard-wedge), so a tag code works anywhere a SKU does.
+   A real SKU always wins, and a hash shared by two SKUs resolves to neither
+   (priceTagCode never prints a colliding code). */
+function tagCodeOf(sku) {
+  let h = 0x811c9dc5;                      // FNV-1a 32-bit
+  const t = String(sku == null ? "" : sku);
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return "29" + String(h % 100000000).padStart(8, "0");
+}
+const TAG_CODE_RE = /^29\d{8}$/;
+let _tagMapCache = { at: 0, n: -1, map: null };
+function _tagCodeMap() {
+  const now = Date.now();
+  if (_tagMapCache.map && _tagMapCache.n === PRODUCTS.length && now - _tagMapCache.at < 3000) return _tagMapCache.map;
+  const map = new Map();
+  PRODUCTS.forEach(p => {
+    const c = tagCodeOf(p.sku);
+    map.set(c, map.has(c) ? null : p.sku); // null = collision → resolves to nothing
+  });
+  _tagMapCache = { at: now, n: PRODUCTS.length, map };
+  return map;
+}
+/* A scanned code that LOOKS like a tag code but matches no product now (its SKU
+   was renamed or deleted). Receiving must not offer to create a product named
+   "29…" from it — the label is stale and needs reprinting. */
+function isDeadTagCode(code) {
+  const s = String(code == null ? "" : code).trim();
+  return TAG_CODE_RE.test(s) && scanToSku(s) === s;
+}
+/* A Code 128 SVG of this SKU that really scans on a tag of `size`, sized in mm
+   (bars are whole 203-dpi dots). Shared by price tags and the inventory
+   barcode labels. */
+function scannableBarcodeSvg(sku, size, heightMm) {
+  const code = priceTagCode(sku, size);
+  const svg = barcodeSvgMarkup(code.value, { height: 60, moduleWidth: 2, quiet: PRICE_TAG_QUIET });
+  return {
+    code,
+    svg: svg.replace("<svg ", `<svg preserveAspectRatio="none" style="width:${code.widthMm.toFixed(3)}mm;height:${heightMm}mm;display:block;margin:0 auto" `)
+  };
+}
+function scanToSku(code) {
+  const s = String(code == null ? "" : code).trim();
+  if (!TAG_CODE_RE.test(s)) return s;
+  const ls = s.toLowerCase();
+  if (PRODUCTS.some(p => String(p.sku || "").toLowerCase() === ls)) return s;
+  return _tagCodeMap().get(s) || s;
+}
+
+/* Price-tag sizes (width × height in mm) — the direct-thermal label rolls sold
+   in Thailand (checked 2026-12-17: QuickPOS, WinMax, POSPAK, MDCC, HomePro /
+   EASYPRINT, ATCO). `tiny` tags have room for one line of text above the price:
+   the product name if it fits, otherwise the SKU. */
+const PRICE_TAG_SIZES = [
+  { id: "30x20",   w: 30,  h: 20,  label: "30 × 20 มม.", tiny: true },
+  { id: "32x25",   w: 32,  h: 25,  label: "32 × 25 มม.", tiny: true },
+  { id: "40x20",   w: 40,  h: 20,  label: "40 × 20 มม.", tiny: true },
+  { id: "40x30",   w: 40,  h: 30,  label: "40 × 30 มม." },
+  { id: "40x40",   w: 40,  h: 40,  label: "40 × 40 มม." },
+  { id: "50x30",   w: 50,  h: 30,  label: "50 × 30 มม." },
+  { id: "60x40",   w: 60,  h: 40,  label: "60 × 40 มม." },
+  { id: "80x50",   w: 80,  h: 50,  label: "80 × 50 มม." },
+  { id: "100x75",  w: 100, h: 75,  label: "100 × 75 มม." },
+  { id: "100x100", w: 100, h: 100, label: "100 × 100 มม." },
+  { id: "100x150", w: 100, h: 150, label: "100 × 150 มม." },
+  { id: "100x180", w: 100, h: 180, label: "100 × 180 มม." }
+];
+const PRICE_TAG_DEFAULT = "40x30";
+const PRICE_TAG_SIZE_LS = "ims_price_tag_size";
+function priceTagSize() {
+  let id = "";
+  try { id = localStorage.getItem(PRICE_TAG_SIZE_LS) || ""; } catch (e) {}
+  return PRICE_TAG_SIZES.find(s => s.id === id) || PRICE_TAG_SIZES.find(s => s.id === PRICE_TAG_DEFAULT);
+}
+function setPriceTagSize(id) {
+  try { localStorage.setItem(PRICE_TAG_SIZE_LS, id); } catch (e) {}
+}
+
+/* The barcode a SKU gets on a tag of this size. Bar width X is a whole number
+   of 203-dpi dots (4, 3 or 2 = 0.5 / 0.375 / 0.25 mm) with the full 10-X quiet
+   zone each side. The SKU itself when it fits; otherwise its tag code.
+   Returns { value, isTag, x, widthMm }. */
+const PRICE_TAG_X_STEPS = [0.5, 0.375, 0.25];
+const PRICE_TAG_QUIET = 10;
+function priceTagCode(sku, size) {
+  const avail = size.w - 1.2; // 0.6 mm clear of each label edge
+  const fit = (value) => {
+    const mods = code128Modules(value).length + 2 * PRICE_TAG_QUIET;
+    for (const x of PRICE_TAG_X_STEPS) if (mods * x <= avail) return { x, widthMm: mods * x };
+    return null;
+  };
+  // Code 128 can only carry printable ASCII — any other character (a Thai
+  // letter in a new SKU, say) would silently print as "?" and scan to the wrong
+  // value, so such a SKU always gets its all-digit tag code instead.
+  const asciiOk = /^[\x20-\x7e]+$/.test(String(sku || ""));
+  const direct = asciiOk ? fit(sku) : null;
+  if (direct) return { value: sku, isTag: false, ...direct };
+  const tag = tagCodeOf(sku);
+  // Use the tag code unless ANOTHER product owns the same hash (then it would
+  // scan to nothing). A SKU not loaded yet still gets it — it resolves once
+  // the product exists.
+  const owner = _tagCodeMap().get(tag);
+  const clash = owner === null || (owner !== undefined && owner !== sku);
+  const t = clash && asciiOk ? null : fit(tag);
+  if (t) return { value: tag, isTag: true, ...t };
+  // Unreachable for real data (a 10-digit Code 128-C fits 30 mm at 2 dots);
+  // kept so a hash collision still prints the SKU rather than nothing.
+  const mods = code128Modules(sku).length + 2 * PRICE_TAG_QUIET;
+  return { value: sku, isTag: false, x: avail / mods, widthMm: avail, squeezed: true };
+}
+
+/* Print small price tags: product name (or the SKU on a tiny tag when the name
+   won't fit), big shop price, a barcode that scans at 203 dpi, and the SKU in
+   text. items: [{ sku, name, copies? }]. Items with no shop price are skipped
+   and reported, so a tag never goes out blank or with the online price.
+   opts.size picks a size; opts.target renders into an existing window (preview)
+   instead of opening the print dialog. */
+function printPriceTags(items, pushToast, opts) {
+  const toast = (m) => { if (typeof pushToast === "function") pushToast(m); };
+  const map = loadStorePrices();
+  const list = (items || []).filter(Boolean);
+  const priced = list.filter(it => storePriceOf(it.sku, map) !== null);
+  const skipped = list.length - priced.length;
+  if (!priced.length) { toast(list.length ? "สินค้าที่เลือกยังไม่ได้ตั้งราคาหน้าร้าน" : "ไม่มีสินค้าให้พิมพ์"); return; }
+  const size = (opts && opts.size && PRICE_TAG_SIZES.find(s => s.id === opts.size)) || priceTagSize();
+  const target = opts && opts.target;
+  const w = target || window.open("", "_blank", "width=520,height=420");
+  if (!w) { toast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
+  const safe = escHtml;
+  const H = size.h, W = size.w;
+  const tiny = !!size.tiny;
+  // Text scales from one base: the height, capped by the width so tall tags
+  // (100×150) don't grow a price wider than the label.
+  const base = Math.min(H, W * 0.75);
+  const pad = H >= 40 ? 2.2 : H >= 25 ? 1.6 : 1.2;
+  const nameLines = tiny ? 1 : H >= 75 ? 3 : 2;
+  const pt = (k, min) => Math.max(min, base * k).toFixed(1);
+  const bcH = Math.max(5, Math.min(base * 0.27, 22)).toFixed(1);
+  let squeezed = 0;
+  const tags = [];
+  priced.forEach(it => {
+    const n = Math.max(1, Math.min(200, parseInt(it.copies, 10) || 1));
+    const price = storePriceOf(it.sku, map);
+    const { code, svg: sized } = scannableBarcodeSvg(it.sku, size, bcH);
+    if (code.squeezed) squeezed++;
+    // Tiny tags: the name line holds the name, swapped for the SKU by fitNames()
+    // below when it doesn't fit — and then the SKU line under the bars is dropped.
+    const nameEl = tiny
+      ? `<div class="name" data-sku="${safe(it.sku)}">${safe(it.name || it.sku)}</div>`
+      : `<div class="name">${safe(it.name || "")}</div>`;
+    const one = `<div class="tag${tiny ? " tiny" : ""}">${nameEl}<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div><div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
+    for (let i = 0; i < n; i++) tags.push(one);
+  });
+  const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}}`;
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ป้ายราคา</title>
+<style>
+@page{size:${W}mm ${H}mm;margin:0}
+html,body{margin:0;padding:0;background:#fff;color:#000}
+body{font-family:'IBM Plex Sans Thai','Sarabun','Noto Sans Thai',Tahoma,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.tag{width:${W}mm;height:${H}mm;box-sizing:border-box;padding:${pad}mm 0.6mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;page-break-after:always;break-after:page}
+.tag:last-child{page-break-after:auto;break-after:auto}
+.name{font-size:${pt(0.235, 5.5)}pt;line-height:1.18;max-height:${(1.18 * nameLines).toFixed(2)}em;overflow:hidden;width:calc(100% - ${(pad * 2).toFixed(1)}mm);word-break:break-word${tiny ? ";white-space:nowrap" : ""}}
+.name.skuname{font-family:'IBM Plex Mono',monospace;font-weight:600;letter-spacing:0.3px;white-space:normal;word-break:break-all;max-height:2.4em}
+.price{font-size:${pt(0.6, 10)}pt;font-weight:800;line-height:1;letter-spacing:-0.02em;white-space:nowrap}
+.price .cur{font-size:0.6em;font-weight:700;margin-right:0.5mm;vertical-align:0.18em}
+.bc{display:flex;justify-content:center}
+.sku{font-family:'IBM Plex Mono',monospace;font-size:${pt(0.2, 5)}pt;letter-spacing:0.5px;line-height:1.1;max-width:calc(100% - 2mm);word-break:break-all}
+@media screen{body{background:#eee;padding:12px}.tag{background:#fff;margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.2)}}
+</style><script>${fitNames}</script></head>
+<body onload="fitNames();${target ? "" : "window.focus();setTimeout(function(){window.print();},250);"}">${tags.join("")}</body></html>`);
+  w.document.close();
+  if (skipped) toast(`ข้าม ${skipped} รายการที่ยังไม่ตั้งราคาหน้าร้าน`);
+  if (squeezed) toast(`${squeezed} รายการบาร์โค้ดอาจสแกนไม่ติดบนป้ายขนาดนี้ — เลือกป้ายที่กว้างขึ้น`);
 }
 
 function openPickListWindow(orders, pushToast) {
@@ -5215,5 +5524,7 @@ Object.assign(window, {
   bangkokDateStr, workHoursExceptionDate, hasActiveWorkHoursException, workHoursStatusForUser,
   bangkokTimeOf, shiftDayKey, thaiDayLabel, groupAuditByDay, groupAuditRounds, auditRoundTitle, auditTone,
   loadOfflineQueue, enqueueOfflineWrite, flushOfflineQueue,
-  escHtml, printBarcodeLabels, openPickListWindow
+  escHtml, printBarcodeLabels, openPickListWindow,
+  STORE_PRICES_KEY, loadStorePrices, canEditStorePrices, storePriceOf, storePriceEntry, fmtStorePrice, parseStorePriceInput, setStorePrices,
+  PRICE_TAG_SIZES, priceTagSize, setPriceTagSize, priceTagCode, printPriceTags, tagCodeOf, scanToSku, isDeadTagCode, scannableBarcodeSvg
 });

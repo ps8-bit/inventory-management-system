@@ -217,7 +217,7 @@ function TabBar({ tab, onSwitch, role }) {
    that page. The desktop shell redirects a revoked page; mobile shows a notice
    instead, because a deep link (a saved route, an old back-stack entry) can
    still point at a screen an admin has since taken away. */
-const M_GATED_VIEWS = ["tasks", "locations", "labels", "tracking", "import", "bundles", "analytics", "stocktake", "adjust", "history", "users", "settings", "finder", "pack"];
+const M_GATED_VIEWS = ["tasks", "locations", "labels", "tracking", "import", "bundles", "analytics", "stocktake", "adjust", "history", "users", "settings", "finder", "pack", "storeprice"];
 
 /* Screen dispatcher */
 function Screen({ ctx }) {
@@ -253,6 +253,7 @@ function Screen({ ctx }) {
   // sub-views
   if (route.view === "product")   return <MProductDetail ctx={ctx}/>;
   if (route.view === "finder")    return <MFinder ctx={ctx}/>;
+  if (route.view === "storeprice" && typeof MStorePrice === "function") return <MStorePrice ctx={ctx}/>;
   if (route.view === "issue")     return <MIssue ctx={ctx}/>;
   if (route.view === "pack")      return <MPack ctx={ctx}/>;
   if (route.view === "pack-order")return <MPackOrder ctx={ctx}/>;
@@ -905,8 +906,13 @@ function MInbound({ ctx }) {
     if (lastScanRef.current === code) return;
     lastScanRef.current = code;
     setTimeout(() => { if (lastScanRef.current === code) lastScanRef.current = null; }, 300);
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === code.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(code).toLowerCase());
     setScan("");
+    if (!p && isDeadTagCode(code)) {
+      if (typeof playScanErrorBeep === "function") playScanErrorBeep();
+      ctx.pushToast("รหัสป้าย " + code + " ไม่ตรงกับสินค้าในระบบแล้ว (สินค้าถูกเปลี่ยนรหัสหรือลบ) — พิมพ์ป้ายใหม่");
+      return;
+    }
     if (!p) {
       // Unknown SKU → exact WooCommerce catalog match prefills the form.
       const hit = typeof wooCatalogLookup === "function" ? wooCatalogLookup(code) : null;
@@ -2478,14 +2484,14 @@ function MQuickSell({ ctx }) {
   const onSearchKey = (e) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const exact = PRODUCTS.find(p => p.sku.toLowerCase() === lq);
+    const exact = PRODUCTS.find(p => p.sku.toLowerCase() === scanToSku(lq).toLowerCase());
     if (exact) { add(exact.sku); return; }
     if (hits.length === 1) { add(hits[0].sku); return; }
     if (lq && !hits.length) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบสินค้า: " + q.trim()); }
   };
   const onCamScan = (code) => {
     const c = String(code || "").trim();
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === c.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(c).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบ SKU: " + c); return; }
     add(p.sku);
   };
@@ -2694,7 +2700,7 @@ function MAdjust({ ctx }) {
   const pick = (code) => {
     const s = String(code || "").trim();
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบ SKU: " + s); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     if (picked(p.sku)) { ctx.pushToast(`${p.sku} เลือกไว้แล้ว`); return; }
@@ -3141,7 +3147,7 @@ function MIssue({ ctx }) {
   const pick = (code) => {
     const s = String(code || "").trim();
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบ SKU: " + s); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     addProduct(p);
@@ -3730,7 +3736,7 @@ function MSell({ ctx }) {
   const addByScan = (code) => {
     const sku = String(code || "").trim();
     if (!sku) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === sku.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(sku).toLowerCase());
     if (!p) {
       if (typeof playScanErrorBeep === "function") playScanErrorBeep();
       ctx.pushToast(`ไม่พบสินค้า SKU ${sku}`);
@@ -4552,7 +4558,7 @@ function MFinder({ ctx }) {
     const s = String(code || "").trim();
     setCamOpen(false);
     if (!s) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === s.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(s).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบสินค้า: " + s); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     ctx.push("product", { sku: p.sku });
@@ -4646,6 +4652,7 @@ function MMore({ ctx }) {
     { id: "tasks",     icon: Icons.Check, label: (typeof canManageTasks === "function" && canManageTasks()) ? "งานของทีม" : "งานของฉัน", sub: "งานที่มอบหมาย รายงานผล และอนุมัติ", art: "pending-orders" },
     { id: "pack",      icon: Icons.Box,   label: "แพ็คสินค้า",      sub: "รายการหยิบของตามชั้นวาง ติ๊กทีละชิ้น แล้วปิดเป็นพร้อมส่ง", art: "packing" },
     { id: "finder",    icon: Icons.Search, label: "ค้นหาสินค้า",    sub: "ค้นหา/สแกน ดูรูปสินค้าและตำแหน่งจัดเก็บ", art: "finder" },
+    { id: "storeprice", icon: Icons.Tag,  label: "ราคาหน้าร้าน",   sub: "เช็คราคาขายหน้าร้าน และพิมพ์ป้ายราคาพร้อมบาร์โค้ด" },
     { id: "analytics", icon: Icons.Dash,  label: "วิเคราะห์ยอดขาย", sub: "รายได้ ต้นทุน กำไร และสินค้าขายดี", art: "channel-sales" },
     { id: "stocktake", icon: Icons.Scan,  label: "ตรวจนับสต็อก",    sub: "นับสินค้าจริงเทียบกับระบบ แล้วปรับให้ตรง", art: "pending-orders" },
     { id: "adjust",    icon: Icons.Refresh, label: "ปรับสต็อก",      sub: "นับผิด เสียหาย หรือขายนอกระบบ (Shopee/หน้าร้าน)", art: "stock-adjust" },
@@ -4956,7 +4963,7 @@ function MLocations({ ctx }) {
   const scanIntoPos = (code) => {
     const sel = selectedPos; if (!sel) return;
     const q = String(code || "").trim(); if (!q) return;
-    const exact = PRODUCTS.find(x => String(x.sku || "").toLowerCase() === q.toLowerCase());
+    const exact = PRODUCTS.find(x => String(x.sku || "").toLowerCase() === scanToSku(q).toLowerCase());
     const res = (typeof searchProductsForLocation === "function") ? searchProductsForLocation(q, 2) : { hits: [] };
     const p = exact || (res.hits.length === 1 ? res.hits[0] : null);
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); toast("ไม่พบ SKU: " + q); return; }
@@ -7240,7 +7247,7 @@ function MStockTake({ ctx }) {
   const submit = (override) => {
     const code = (override ?? "").trim();
     if (!code) return;
-    const p = PRODUCTS.find(x => x.sku.toLowerCase() === code.toLowerCase());
+    const p = PRODUCTS.find(x => x.sku.toLowerCase() === scanToSku(code).toLowerCase());
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); ctx.pushToast("ไม่พบ SKU: " + code); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     const cur = parseInt(counts[p.sku] || "0", 10) || 0;
@@ -8041,7 +8048,7 @@ function MPackOrder({ ctx }) {
   const onScan = (code) => {
     const c = String(code || "").trim();
     if (!c) return;
-    const hits = lines.filter(l => l.sku.toLowerCase() === c.toLowerCase());
+    const hits = lines.filter(l => l.sku.toLowerCase() === scanToSku(c).toLowerCase());
     if (!hits.length) {
       if (typeof playScanErrorBeep === "function") playScanErrorBeep();
       ctx.pushToast("ไม่อยู่ในออร์เดอร์นี้: " + c);
@@ -8305,7 +8312,7 @@ function MPackWave({ ctx }) {
   const onScan = (code) => {
     const c = String(code || "").trim();
     if (!c) return;
-    const hits = lines.filter(l => l.sku.toLowerCase() === c.toLowerCase());
+    const hits = lines.filter(l => l.sku.toLowerCase() === scanToSku(c).toLowerCase());
     if (!hits.length) {
       if (typeof playScanErrorBeep === "function") playScanErrorBeep();
       ctx.pushToast("ไม่อยู่ในรอบหยิบนี้: " + c);
