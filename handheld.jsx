@@ -4602,7 +4602,7 @@ function MFinder({ ctx }) {
                   style={{ display: "flex", gap: 12, alignItems: "stretch", width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit", padding: 10 }}>
                   <div style={{ width: 84, height: 84, borderRadius: 10, overflow: "hidden", background: "#fff", border: "1px solid var(--border)", flexShrink: 0, display: "grid", placeItems: "center" }}>
                     {url
-                      ? <img src={url} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
+                      ? <ProductPhotoImg url={url} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
                       : <Icons.Box size={26} style={{ color: "var(--muted)", opacity: 0.5 }}/>}
                   </div>
                   <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "2px 0" }}>
