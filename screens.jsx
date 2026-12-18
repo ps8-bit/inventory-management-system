@@ -6979,7 +6979,7 @@ function ProductFinder({ pushToast, goTo, focus }) {
                   style={{ padding: 0, overflow: "hidden", cursor: "pointer" }}>
                   <div style={{ aspectRatio: "1 / 1", background: "#fff", borderBottom: "1px solid var(--border)", display: "grid", placeItems: "center", overflow: "hidden" }}>
                     {url
-                      ? <img src={url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
+                      ? <ProductPhotoImg url={url} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
                       : <Icons.Box size={40} style={{ color: "var(--muted)", opacity: 0.45 }}/>}
                   </div>
                   <div style={{ padding: "10px 12px 12px" }}>

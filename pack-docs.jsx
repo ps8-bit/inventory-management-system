@@ -1285,13 +1285,17 @@ async function packListThumbs(lines) {
     if (!src) return;
     if (_packThumbCache[sku + "|" + src.length]) { out[sku] = _packThumbCache[sku + "|" + src.length]; return; }
     try {
-      const im = await new Promise((res, rej) => {
+      const load = (u) => new Promise((res, rej) => {
         const i = new Image();
-        if (!/^data:/.test(src)) i.crossOrigin = "anonymous";
+        if (!/^data:/.test(u)) i.crossOrigin = "anonymous";
         i.onload = () => res(i); i.onerror = rej;
         setTimeout(rej, 8000);
-        i.src = src;
+        i.src = u;
       });
+      // The 168 px thumbnail is enough for this ≤240 px draw and saves egress;
+      // a photo without one falls back to the original.
+      const th = (typeof productThumbUrl === "function") ? productThumbUrl(src) : src;
+      const im = th !== src ? await load(th).catch(() => load(src)) : await load(src);
       const k = Math.min(1, 240 / Math.max(im.naturalWidth, im.naturalHeight));
       const c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
@@ -1445,8 +1449,12 @@ function buildPackChecklistHtml(orders, sheetNo) {
   const imgs = (typeof loadProductImages === "function") ? loadProductImages() : {};
   const photo = (sku) => {
     const url = (typeof resolveProductImage === "function") ? resolveProductImage(sku, imgs) : "";
+    // 16 mm on paper is well served by the 168 px thumbnail (Supabase egress);
+    // a photo without one falls back to the original.
+    const th = (url && typeof productThumbUrl === "function") ? productThumbUrl(url) : url;
+    const fb = th !== url ? ` data-full="${_escPD(url)}" onerror="this.onerror=null;this.src=this.dataset.full"` : "";
     return url
-      ? `<img src="${_escPD(url)}" alt="" style="width:16mm;height:16mm;object-fit:cover;border:0.2mm solid #000;border-radius:1mm;display:block">`
+      ? `<img src="${_escPD(th)}"${fb} alt="" style="width:16mm;height:16mm;object-fit:cover;border:0.2mm solid #000;border-radius:1mm;display:block">`
       : `<div style="width:16mm;height:16mm;border:0.2mm dashed #000;border-radius:1mm;font-size:7pt;display:flex;align-items:center;justify-content:center">ไม่มีรูป</div>`;
   };
   const th = "text-align:left;font-size:9.5pt;font-weight:700;padding:1.4mm 1.6mm;border-bottom:0.45mm solid #000";
