@@ -303,8 +303,8 @@ function StorePricePage({ pushToast, focus }) {
                 ? <div className="tnum" style={{ fontSize: 44, fontWeight: 800, lineHeight: 1.1, color: "var(--accent)" }}>฿{fmtStorePrice(price)}</div>
                 : <div style={{ fontSize: 20, fontWeight: 700, color: "var(--warning)", marginTop: 4 }}>ยังไม่ได้ตั้งราคาหน้าร้าน</div>}
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
-                {Number(p.price) > 0 && <>ราคาออนไลน์ ฿{fmtStorePrice(p.price)}</>}
-                {ent && ent.at && <> · อัปเดต {spAgo(ent.at)}{ent.by ? " โดย " + ent.by : ""}</>}
+                {owner && Number(p.price) > 0 && <>ราคาออนไลน์ ฿{fmtStorePrice(p.price)}</>}
+                {ent && ent.at && <>{owner && Number(p.price) > 0 ? " · " : ""}อัปเดต {spAgo(ent.at)}{ent.by ? " โดย " + ent.by : ""}</>}
               </div>
             </div>
             <div className="stack" style={{ gap: 10, alignItems: "center" }}>
@@ -337,13 +337,13 @@ function StorePricePage({ pushToast, focus }) {
             <th style={{ width: 1 }}><input type="checkbox" checked={allShownSel} onChange={toggleAllShown} aria-label="เลือกทั้งหมดที่แสดง"/></th>
             <th>สินค้า</th>
             <th className="t-num">ราคาหน้าร้าน</th>
-            <th className="t-num">ราคาออนไลน์</th>
+            {owner && <th className="t-num">ราคาออนไลน์</th>}
             <th className="t-num">คงเหลือ</th>
             <th style={{ width: 1 }}/>
           </tr></thead>
           <tbody>
             {shown.length === 0 && (
-              <tr><td colSpan="6" style={{ textAlign: "center", padding: 36, color: "var(--muted)", fontSize: 13 }}>
+              <tr><td colSpan={owner ? 6 : 5} style={{ textAlign: "center", padding: 36, color: "var(--muted)", fontSize: 13 }}>
                 {q.trim() ? `ไม่พบสินค้า "${q}"${owner ? "" : " ที่มีราคาหน้าร้าน"}` : (filter === "priced" || !owner) ? "ยังไม่มีสินค้าที่ตั้งราคาหน้าร้าน" : "ไม่มีสินค้า"}
               </td></tr>
             )}
@@ -372,7 +372,7 @@ function StorePricePage({ pushToast, focus }) {
                         ? <span className="tnum" style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)" }}>฿{fmtStorePrice(price)}</span>
                         : <span style={{ fontSize: 12, color: "var(--muted)" }}>ยังไม่ตั้งราคา</span>}
                   </td>
-                  <td className="t-num" style={{ color: "var(--muted)" }}>{Number(p.price) > 0 ? "฿" + fmtStorePrice(p.price) : "—"}</td>
+                  {owner && <td className="t-num" style={{ color: "var(--muted)" }}>{Number(p.price) > 0 ? "฿" + fmtStorePrice(p.price) : "—"}</td>}
                   <td className="t-num tnum">{eq}</td>
                   <td>
                     <button className="btn btn-sm btn-ghost" title={price === null ? "ยังไม่ได้ตั้งราคาหน้าร้าน" : "พิมพ์ป้ายราคา"} disabled={price === null}
@@ -432,8 +432,8 @@ function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
               ? <div className="tnum" style={{ fontSize: 46, fontWeight: 800, lineHeight: 1.05, color: "var(--accent)" }}>฿{fmtStorePrice(price)}</div>
               : <div style={{ fontSize: 18, fontWeight: 700, color: "var(--warning)" }}>ยังไม่ได้ตั้งราคาหน้าร้าน</div>}
             <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6 }}>
-              {Number(p.price) > 0 && <>ราคาออนไลน์ ฿{fmtStorePrice(p.price)}</>}
-              {ent && ent.at && <> · อัปเดต {spAgo(ent.at)}</>}
+              {owner && Number(p.price) > 0 && <>ราคาออนไลน์ ฿{fmtStorePrice(p.price)}</>}
+              {ent && ent.at && <>{owner && Number(p.price) > 0 ? " · " : ""}อัปเดต {spAgo(ent.at)}</>}
             </div>
           </div>
           <div style={{ textAlign: "center" }}>
