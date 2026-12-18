@@ -2517,7 +2517,7 @@ const ROLES = [
   { id: "admin",   label: "ผู้ดูแลระบบ", desc: "เข้าถึงและจัดการทุกฟีเจอร์ รวมถึงผู้ใช้งานและสิทธิ์", color: "oklch(0.55 0.2 25)",  badge: "badge-danger" },
   { id: "manager", label: "ผู้จัดการ",   desc: "ดูและจัดการสต็อก ออร์เดอร์ ฉลาก แต่จัดการผู้ใช้ไม่ได้", color: "oklch(0.5 0.18 252)", badge: "badge-info" },
   { id: "staff",   label: "พนักงานคลัง", desc: "รับเข้า ตัดสต็อก พิมพ์ฉลาก เท่านั้น",          color: "oklch(0.55 0.15 150)", badge: "badge-success" },
-  { id: "packer",  label: "พนักงานแพ็ค", desc: "เห็นเฉพาะหน้าแพ็คสินค้า: หยิบ ติ๊ก แพ็คเสร็จ และพิมพ์ใบปะหน้า", color: "oklch(0.62 0.17 55)", badge: "badge-warning" },
+  { id: "packer",  label: "พนักงานแพ็ค", desc: "หน้าแพ็คสินค้า (หยิบ ติ๊ก แพ็คเสร็จ พิมพ์ใบปะหน้า) และเช็คราคาหน้าร้าน", color: "oklch(0.62 0.17 55)", badge: "badge-warning" },
   { id: "viewer",  label: "ดูเท่านั้น",   desc: "ดูข้อมูลและรายงานได้ ไม่สามารถแก้ไข",         color: "oklch(0.55 0.01 80)",  badge: "badge-neutral" }
 ];
 
@@ -2527,8 +2527,8 @@ const ROLE_NAV = {
   admin:   ["dashboard","tasks","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","users","layout","history","settings"],
   manager: ["dashboard","tasks","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","import","bundles","labels","tracking","analytics","handheld","history","settings"],
   staff:   ["dashboard","inbound","outbound","pack","finder","storeprice","inventory","stocktake","adjust","locations","bundles","labels","tracking","handheld"],
-  // พนักงานแพ็ค — the แพ็คสินค้า page only (desktop sidebar AND mobile: no home/tabs).
-  packer:  ["pack"],
+  // พนักงานแพ็ค — แพ็คสินค้า + ราคาหน้าร้าน (read-only shop prices for walk-in customers).
+  packer:  ["pack","storeprice"],
   viewer:  ["dashboard","finder","storeprice","inventory","locations","bundles","labels","tracking","analytics"]
 };
 
