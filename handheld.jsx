@@ -416,6 +416,16 @@ function MPackHome({ ctx }) {
             </button>
           );
         })()}
+        {/* Packers also serve walk-in customers: shop-price check + tag print. */}
+        {typeof canOpenPage === "function" && canOpenPage("storeprice") && (
+          <button type="button" className="mh-strip" onClick={() => ctx.push("storeprice")} style={{ marginBottom: 12, width: "100%" }}>
+            <span style={{ width: 40, height: 40, borderRadius: 12, background: "var(--accent-soft)", color: "var(--accent)", display: "grid", placeItems: "center", flexShrink: 0 }}><Icons.Tag size={20}/></span>
+            <span><b>ราคาหน้าร้าน</b></span>
+            <span className="mh-strip-sep"/>
+            <span>เช็คราคา · พิมพ์ป้าย</span>
+            <Icons.Chev size={13} style={{ marginLeft: "auto", color: "var(--muted)", flexShrink: 0 }}/>
+          </button>
+        )}
       <div className="ph-section">สรุปงานวันนี้</div>
       <div className="ph-grid">
         {tiles.map(t => (
