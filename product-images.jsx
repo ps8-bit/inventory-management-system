@@ -107,6 +107,37 @@ async function _piUploadThumb(src, url) {
     if (blob) await sb.storage.from(PI_BUCKET).upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
   } catch (e) { console.warn("[product-images] thumb", e && e.message); }
 }
+/* Lists draw photos at 30–84 px, so they load the 168 px thumbnail instead of the
+   800 px original. Every one of those downloads counts against Supabase's
+   cached-egress quota (phones drop their image cache and refetch the whole set),
+   and the originals in product lists used it up on 2026-12-18, suspending the
+   project. Only our own p/ photos have a thumbnail; anything else (task/ photos,
+   outside links, data: URIs) is returned unchanged. */
+const _PI_PHOTO_RE = /\/product-images\/p\/([^/?#]+?)\.[a-z0-9]+(?:[?#].*)?$/i;
+function productThumbUrl(url) {
+  return (typeof url === "string" && _PI_PHOTO_RE.test(url)) ? url.replace(_PI_PHOTO_RE, "/product-images/t/$1.jpg") : (url || "");
+}
+/* Photos mirrored before 2026-10-30 have no thumbnail. The first time one fails
+   to load, show the original instead and — on a device that may upload — make
+   the missing thumbnail once, so every device uses it from then on. Missing ones
+   are remembered for the session so the 404 isn't retried on every render. */
+const _piThumbMissing = new Set();
+const _piThumbMaking = new Set();
+function _piThumbFailed(full) {
+  _piThumbMissing.add(full);
+  if (_piThumbMaking.has(full) || _piStorageDown || typeof sb === "undefined" || !sb.storage || !_piCanWrite()) return;
+  _piThumbMaking.add(full);
+  _piUploadThumb(full, full);
+}
+function ProductPhotoImg({ url, style, loading = "lazy" }) {
+  const thumb = productThumbUrl(url);
+  const [broken, setBroken] = useStateImg(false);
+  const useThumb = thumb !== url && !broken && !_piThumbMissing.has(url);
+  return (
+    <img src={useThumb ? thumb : url} alt="" loading={loading} decoding="async" style={style}
+      onError={useThumb ? () => { _piThumbFailed(url); setBroken(true); } : undefined}/>
+  );
+}
 function _piRemoveOwn(url) {
   if (!isOwnProductPhoto(url) || typeof sb === "undefined") return;
   const path = decodeURIComponent(url.split(_piOwnMark)[1] || "").split("?")[0];
@@ -414,7 +445,9 @@ function ProductImageThumb({ sku, size = 40, radius = 8, fallbackLabel, zoom, ca
         flexShrink: 0,
         display: "grid", placeItems: "center"
       }}>
-        <img src={url} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
+        {size <= 120
+          ? <ProductPhotoImg url={url} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>
+          : <img src={url} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}/>}
       </div>
     );
   }
@@ -755,6 +788,8 @@ Object.assign(window, {
   mirrorProductImage,
   mirrorPendingProductImages,
   isOwnProductPhoto,
+  productThumbUrl,
+  ProductPhotoImg,
   setProductImagesBulk,
   loadProductImages,
   resolveProductImage,

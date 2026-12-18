@@ -357,7 +357,7 @@ function StorePricePage({ pushToast, focus }) {
                   <td style={{ cursor: "pointer" }} onClick={() => setSpot(p.sku)}>
                     <div className="row" style={{ gap: 10, minWidth: 0 }}>
                       <div style={{ width: 40, height: 40, borderRadius: 8, background: "#fff", border: "1px solid var(--border)", overflow: "hidden", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                        {url ? <img src={url} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }}/> : <Icons.Box size={16} style={{ color: "var(--muted)", opacity: 0.5 }}/>}
+                        {url ? <ProductPhotoImg url={url} style={{ width: "100%", height: "100%", objectFit: "cover" }}/> : <Icons.Box size={16} style={{ color: "var(--muted)", opacity: 0.5 }}/>}
                       </div>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 500, fontSize: 13, lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.name}</div>
@@ -564,7 +564,7 @@ function MStorePrice({ ctx }) {
                 </span>
               )}
               <div style={{ width: 56, height: 56, borderRadius: 10, overflow: "hidden", background: "#fff", border: "1px solid var(--border)", flexShrink: 0, display: "grid", placeItems: "center" }}>
-                {url ? <img src={url} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }}/> : <Icons.Box size={20} style={{ color: "var(--muted)", opacity: 0.5 }}/>}
+                {url ? <ProductPhotoImg url={url} style={{ width: "100%", height: "100%", objectFit: "cover" }}/> : <Icons.Box size={20} style={{ color: "var(--muted)", opacity: 0.5 }}/>}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.name}</div>
