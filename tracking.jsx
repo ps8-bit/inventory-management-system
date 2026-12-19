@@ -1278,54 +1278,112 @@ function SlipScanModal({ onClose, pushToast }) {
   }, [shippedCands]);
 
   const [step, setStep] = useStateTrk("capture"); // capture | loading | result | error | done
-  const [preview, setPreview] = useStateTrk("");
+  const [previews, setPreviews] = useStateTrk([]); // one dataUrl per slip image, in scan order
   const [statusMsg, setStatusMsg] = useStateTrk("");
-  const [rows, setRows] = useStateTrk([]); // one row per detected parcel
+  const [rows, setRows] = useStateTrk([]); // one row per detected parcel (across every slip)
+  const [failed, setFailed] = useStateTrk([]); // [{ name, error }] slips that could not be read
   const [errMsg, setErrMsg] = useStateTrk("");
   const [saved, setSaved] = useStateTrk([]); // summary shown on the success screen
   const fileRef = useRefTrk(null);        // camera (capture)
-  const galleryRef = useRefTrk(null);     // import from photo library / files
+  const galleryRef = useRefTrk(null);     // import from photo library / files (multiple)
+  const busyRef = useRefTrk(false);       // one scan batch at a time
+  const SLIP_MAX = 20;
 
-  const runScan = async (file) => {
+  // Read ONE slip image → its parcels. Throws a user-facing message on failure.
+  const readSlip = async (file, session) => {
+    const { base64, dataUrl } = await slipFileToBase64(file);
+    const res = await fetch(SUPABASE_FUNC_URL + "/extract-slip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
+      body: JSON.stringify({
+        image_base64: base64,
+        mime_type: "image/jpeg",
+        pending_customers: pendingLabels.filter(l => slipNameKey(l.name)).map(l => ({ name: l.name, phone: l.phone })),
+      }),
+    });
+    let json = {};
+    try { json = await res.json(); } catch (_) {}
+    if (!res.ok || !json.success) throw new Error(json.error || `เกิดข้อผิดพลาด (${res.status})`);
+    return { dataUrl, parcels: Array.isArray(json.parcels) ? json.parcels : [] };
+  };
+
+  // Scan one or more slip images, in order, and APPEND their parcels to the
+  // rows already on screen (so "เพิ่มสลิป" keeps earlier results + edits).
+  const runScan = async (fileList) => {
+    if (busyRef.current) return;
+    const files = Array.from(fileList || []).filter(f => f && (!f.type || f.type.startsWith("image/")));
+    if (!files.length) return;
+    const take = files.slice(0, SLIP_MAX);
+    if (files.length > SLIP_MAX) pushToast(`เลือกได้ครั้งละ ${SLIP_MAX} รูป — อ่าน ${SLIP_MAX} รูปแรก`);
+    busyRef.current = true;
+    const hadRows = rows.length > 0;
     setStep("loading");
     setErrMsg("");
     try {
-      setStatusMsg("กำลังย่อรูปภาพ…");
-      const { base64, dataUrl } = await slipFileToBase64(file);
-      setPreview(dataUrl);
-
       const { data: { session } } = await authGetSession();
       if (!session) { setErrMsg("กรุณาเข้าสู่ระบบใหม่"); setStep("error"); return; }
 
-      setStatusMsg("AI กำลังอ่านสลิป…");
-      const res = await fetch(SUPABASE_FUNC_URL + "/extract-slip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
-        body: JSON.stringify({
-          image_base64: base64,
-          mime_type: "image/jpeg",
-          pending_customers: pendingLabels.filter(l => slipNameKey(l.name)).map(l => ({ name: l.name, phone: l.phone })),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        setErrMsg(json.error || `เกิดข้อผิดพลาด (${res.status})`);
+      const read = []; // [{ slip, parcels }]
+      const bad = [];
+      let slipNo = previews.length;
+      for (let i = 0; i < take.length; i++) {
+        setStatusMsg(take.length > 1 ? `AI กำลังอ่านสลิป ${i + 1}/${take.length}…` : "AI กำลังอ่านสลิป…");
+        try {
+          const { dataUrl, parcels } = await readSlip(take[i], session);
+          setPreviews(ps => ps.concat(dataUrl));
+          read.push({ slip: slipNo++, parcels });
+        } catch (e) {
+          bad.push({ name: take[i].name || `รูปที่ ${i + 1}`, error: e.message || "อ่านสลิปไม่สำเร็จ" });
+        }
+      }
+      if (bad.length) setFailed(f => f.concat(bad));
+      if (!read.length && !hadRows) {
+        setErrMsg(bad.length === 1 ? bad[0].error : `อ่านไม่สำเร็จทั้ง ${bad.length} รูป — ${bad[0].error}`);
         setStep("error");
         return;
       }
-      const parcels = Array.isArray(json.parcels) ? json.parcels : [];
-      const used = new Set(); // two parcels on one slip never land on the same shipment
-      // A masked slip number ("08x-xxx-5678") must never replace a known full one.
-      const bestPhone = (slip, known) => String(slip || "").replace(/\D/g, "").length >= 9 ? slip : (known || slip || "");
-      setRows(parcels.map(p => {
+
+      // Shipments already claimed by rows on screen, and tracking numbers already
+      // listed — the same slip photographed twice must not create a second order.
+      const used = new Set(rows.filter(r => r.labelId && r.labelId !== "__new__").map(r => r.labelId));
+      const listed = new Set(rows.map(r => slipTrackKey(r.tracking)).filter(Boolean));
+      const added = [];
+      for (const { slip, parcels } of read) {
+        for (const p of parcels) {
+          const row = buildRow(p, used, slip);
+          const tk = slipTrackKey(row.tracking);
+          if (tk && !row.already && listed.has(tk)) { row.dupInBatch = true; row.include = false; row.labelId = ""; }
+          if (row.labelId && row.labelId !== "__new__" && row.include) used.add(row.labelId);
+          if (tk) listed.add(tk);
+          added.push(row);
+        }
+      }
+      setRows(rs => rs.concat(added));
+      if (hadRows && bad.length) pushToast(`อ่านไม่สำเร็จ ${bad.length} รูป`);
+      setStep("result");
+    } catch (e) {
+      setErrMsg(e.message || "อ่านสลิปไม่สำเร็จ");
+      setStep(hadRows ? "result" : "error");
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  // A masked slip number ("08x-xxx-5678") must never replace a known full one.
+  const bestPhone = (slip, known) => String(slip || "").replace(/\D/g, "").length >= 9 ? slip : (known || slip || "");
+
+  // One detected parcel → one editable row. `used` = pending shipments already
+  // claimed in this batch (two parcels never land on the same shipment).
+  const buildRow = (p, used, slip) => {
         const base = {
+          slip,
           extractedName: p.extracted_name_from_slip || "",
           confidence: p.confidence_score || 0,
           courierRaw: p.courier || "",
           carrier: slipMatchCarrier(p.courier),
           tracking: p.tracking_number || "",
           include: true,
-          matchReason: "", known: null, already: null,
+          matchReason: "", known: null, already: null, dupInBatch: false,
         };
         // 1. This tracking number is already saved (LINE bot, an earlier scan) —
         //    recognise it instead of creating a second customer for it.
@@ -1336,7 +1394,6 @@ function SlipScanModal({ onClose, pushToast }) {
         // 2. A shipment still waiting for its tracking number.
         const m = slipPickCandidate(p, pendingLabels, used);
         if (m) {
-          used.add(m.c.key);
           return { ...base, labelId: m.c.key, matchReason: slipMatchReason(m), newName: "", phone: bestPhone(p.customer_phone, m.c.phone) };
         }
         // 3. Nothing pending, but a past customer matches — a new shipment for
@@ -1348,18 +1405,15 @@ function SlipScanModal({ onClose, pushToast }) {
         }
         // 4. Genuinely new.
         return { ...base, labelId: "__new__", newName: p.extracted_name_from_slip || "", phone: p.customer_phone || "" };
-      }));
-      setStep("result");
-    } catch (e) {
-      setErrMsg(e.message || "อ่านสลิปไม่สำเร็จ");
-      setStep("error");
-    }
   };
 
   const onPick = (e) => {
-    const file = e.target.files?.[0];
-    if (file) runScan(file);
+    const files = Array.from(e.target.files || []);
+    e.target.value = ""; // picking the same photo again must still fire onChange
+    if (files.length) runScan(files);
   };
+
+  const resetScan = () => { setStep("capture"); setPreviews([]); setRows([]); setFailed([]); };
 
   const setRow = (i, patch) => setRows(rs => rs.map((r, idx) => idx === i ? { ...r, ...patch } : r));
 
@@ -1455,7 +1509,7 @@ function SlipScanModal({ onClose, pushToast }) {
         </div>
         <div className="modal-body" style={{ maxHeight: "62vh", overflowY: "auto" }}>
           <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onPick} style={{ display: "none" }}/>
-          <input ref={galleryRef} type="file" accept="image/*" onChange={onPick} style={{ display: "none" }}/>
+          <input ref={galleryRef} type="file" accept="image/*" multiple onChange={onPick} style={{ display: "none" }}/>
 
           {step === "capture" && (
             <div style={{ textAlign: "center", padding: "20px 0" }}>
@@ -1465,14 +1519,15 @@ function SlipScanModal({ onClose, pushToast }) {
               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>สแกนสลิปขนส่ง</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 18, lineHeight: 1.5 }}>
                 จับคู่กับ <strong style={{ color: "var(--fg)" }}>{pendingLabels.length}</strong> ออร์เดอร์/ฉลากที่รอใส่เลขพัสดุ<br/>
-                ถ่ายรูปหรือเลือกรูปสลิปจากเครื่อง — ให้เห็นชื่อผู้รับ เบอร์โทร และเลขพัสดุชัดเจน
+                ถ่ายรูปหรือเลือกรูปสลิปจากเครื่อง — ให้เห็นชื่อผู้รับ เบอร์โทร และเลขพัสดุชัดเจน<br/>
+                เลือกได้หลายรูปพร้อมกัน (สูงสุด {SLIP_MAX} รูป)
               </div>
               <div className="row" style={{ gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                 <button className="btn btn-primary" onClick={() => fileRef.current?.click()} style={{ padding: "10px 18px" }}>
                   <Icons.Camera size={15}/> ถ่ายรูป
                 </button>
                 <button className="btn" onClick={() => galleryRef.current?.click()} style={{ padding: "10px 18px" }}>
-                  <Icons.Scan size={15}/> เลือกรูปจากเครื่อง
+                  <Icons.Scan size={15}/> เลือกรูปจากเครื่อง (หลายรูป)
                 </button>
               </div>
             </div>
@@ -1480,7 +1535,7 @@ function SlipScanModal({ onClose, pushToast }) {
 
           {step === "loading" && (
             <div style={{ textAlign: "center", padding: "32px 0" }}>
-              {preview && <img src={preview} alt="" style={{ maxWidth: 200, maxHeight: 200, borderRadius: 12, marginBottom: 16, border: "1px solid var(--border)" }}/>}
+              {previews.length > 0 && <img src={previews[previews.length - 1]} alt="" style={{ maxWidth: 200, maxHeight: 200, borderRadius: 12, marginBottom: 16, border: "1px solid var(--border)" }}/>}
               <div className="row" style={{ justifyContent: "center", gap: 10, color: "var(--muted)", fontSize: 13 }}>
                 <style>{`@keyframes slipspin{to{transform:rotate(360deg)}}`}</style>
                 <span style={{ width: 16, height: 16, border: "2px solid var(--border)", borderTopColor: "var(--accent)", borderRadius: "50%", animation: "slipspin 0.7s linear infinite", display: "inline-block" }}/> {statusMsg}
@@ -1495,7 +1550,7 @@ function SlipScanModal({ onClose, pushToast }) {
               </div>
               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>อ่านสลิปไม่สำเร็จ</div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 18 }}>{errMsg}</div>
-              <button className="btn" onClick={() => { setStep("capture"); setPreview(""); }}>ลองใหม่</button>
+              <button className="btn" onClick={resetScan}>ลองใหม่</button>
             </div>
           )}
 
@@ -1531,17 +1586,33 @@ function SlipScanModal({ onClose, pushToast }) {
           {step === "result" && (
             <div className="stack" style={{ gap: 14 }}>
               <div className="row" style={{ gap: 14, alignItems: "center" }}>
-                {preview && <img src={preview} alt="" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 10, border: "1px solid var(--border)", flexShrink: 0 }}/>}
+                {previews.length > 0 && (
+                  <div className="row" style={{ gap: 6, flexShrink: 0, maxWidth: "50%", overflowX: "auto" }}>
+                    {previews.map((src, si) => (
+                      <div key={si} style={{ position: "relative", flexShrink: 0 }}>
+                        <img src={src} alt="" style={{ width: previews.length > 1 ? 48 : 64, height: previews.length > 1 ? 48 : 64, objectFit: "cover", borderRadius: 10, border: "1px solid var(--border)", display: "block" }}/>
+                        {previews.length > 1 && <span style={{ position: "absolute", left: 3, top: 3, fontSize: 10, fontWeight: 700, padding: "0 5px", borderRadius: 6, background: "rgba(0,0,0,.65)", color: "#fff" }}>{si + 1}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div style={{ fontSize: 13 }}>
-                  พบ <strong style={{ color: "var(--fg)" }}>{rows.length}</strong> พัสดุในสลิปนี้
+                  พบ <strong style={{ color: "var(--fg)" }}>{rows.length}</strong> พัสดุ{previews.length > 1 ? <> จาก <strong style={{ color: "var(--fg)" }}>{previews.length}</strong> สลิป</> : "ในสลิปนี้"}
                   {rows.length > 0 && <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>ตรวจสอบการจับคู่ แก้ไขได้ก่อนบันทึก</div>}
                 </div>
               </div>
 
+              {failed.length > 0 && (
+                <div style={{ fontSize: 12, padding: "8px 10px", borderRadius: 8, background: "var(--danger-soft)", color: "var(--fg)", lineHeight: 1.5 }}>
+                  <strong>อ่านไม่สำเร็จ {failed.length} รูป</strong> — ลองถ่ายใหม่ให้ชัดแล้วกด "เพิ่มสลิป"
+                  {failed.map((f, fi) => <div key={fi} style={{ color: "var(--muted)" }}>• {f.name}: {f.error}</div>)}
+                </div>
+              )}
+
               {rows.length === 0 && (
                 <div style={{ padding: 24, textAlign: "center", background: "var(--surface-2)", borderRadius: 10, fontSize: 13, color: "var(--muted)" }}>
                   ไม่พบพัสดุในสลิป — ลองถ่ายให้ชัดและใกล้ขึ้น
-                  <div style={{ marginTop: 12 }}><button className="btn btn-sm" onClick={() => { setStep("capture"); setPreview(""); }}>ถ่ายใหม่</button></div>
+                  <div style={{ marginTop: 12 }}><button className="btn btn-sm" onClick={resetScan}>ถ่ายใหม่</button></div>
                 </div>
               )}
 
@@ -1558,6 +1629,7 @@ function SlipScanModal({ onClose, pushToast }) {
                     <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
                       <div className="row" style={{ gap: 8 }}>
                         <span className="badge badge-info" style={{ fontSize: 11 }}>#{i + 1}</span>
+                        {previews.length > 1 && <span className="badge" style={{ fontSize: 11 }}>สลิป {r.slip + 1}</span>}
                         <span style={{ fontSize: 13, fontWeight: 500 }}>{r.extractedName || "ไม่ทราบชื่อ"}</span>
                       </div>
                       <label className="row" style={{ gap: 6, cursor: "pointer", fontSize: 12, color: "var(--muted)" }}>
@@ -1573,6 +1645,11 @@ function SlipScanModal({ onClose, pushToast }) {
                         <div style={{ color: "var(--muted)" }}>ไม่ต้องบันทึกซ้ำ</div>
                       </div>
                     ) : (<>
+                    {r.dupInBatch && (
+                      <div style={{ fontSize: 12, padding: "8px 10px", marginBottom: 8, borderRadius: 8, background: "var(--warning-soft)", color: "var(--fg)", lineHeight: 1.5 }}>
+                        <strong>เลขพัสดุนี้ซ้ำกับรายการก่อนหน้า</strong> — น่าจะเป็นสลิปเดียวกันถ่ายซ้ำ จึงไม่บันทึกให้ (ติ๊ก "บันทึก" ถ้าต้องการจริง)
+                      </div>
+                    )}
                     <div className="row" style={{ justifyContent: "space-between", marginBottom: 4, gap: 6 }}>
                       <span className="eyebrow">จับคู่ลูกค้า</span>
                       {r.labelId === "__new__"
@@ -1622,7 +1699,7 @@ function SlipScanModal({ onClose, pushToast }) {
             </div>
           )}
         </div>
-        <div className="modal-foot">
+        <div className="modal-foot" style={{ flexWrap: "wrap" }}>
           {step === "done" ? (
             <button className="btn btn-primary" onClick={onClose} style={{ marginLeft: "auto" }}>
               <Icons.Check size={14}/> เสร็จสิ้น
@@ -1630,6 +1707,16 @@ function SlipScanModal({ onClose, pushToast }) {
           ) : (
             <>
               <button className="btn" onClick={onClose}>ยกเลิก</button>
+              {step === "result" && (
+                <>
+                  <button className="btn" onClick={() => fileRef.current?.click()} title="ถ่ายสลิปเพิ่ม">
+                    <Icons.Camera size={14}/> ถ่ายเพิ่ม
+                  </button>
+                  <button className="btn" onClick={() => galleryRef.current?.click()} title="เลือกรูปสลิปเพิ่ม (หลายรูปได้)">
+                    <Icons.Plus size={14}/> เพิ่มสลิป
+                  </button>
+                </>
+              )}
               {step === "result" && rows.length > 0 && (
                 <button className="btn btn-primary" onClick={applyAll} disabled={!applicable.length} style={!applicable.length ? { opacity: 0.5, cursor: "not-allowed" } : {}}>
                   <Icons.Check size={14}/> บันทึกเลขพัสดุ ({applicable.length})
