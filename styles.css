@@ -3084,6 +3084,7 @@ button.pq-kpi.is-on { border-color: var(--accent); background: var(--accent-soft
 .trk-result-sub { display: block; margin-top: 2px; font-size: 13px; color: #6b6b6b; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .trk-pill { flex-shrink: 0; padding: 4px 10px; border-radius: 999px; background: #f4f4f4; font-size: 12px; font-weight: 600; color: #333; }
 .trk-pill.is-ship { background: #FFF1E8; color: #D9570C; }
+.trk-pill.is-ok { background: #E8F6EE; color: #12813F; }
 .trk-search .auth-card { width: 100%; box-sizing: border-box; }
 .trk-search .search { min-width: 0; }
 .trk-search .search input { min-width: 0; width: 100%; }

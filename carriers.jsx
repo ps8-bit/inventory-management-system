@@ -154,6 +154,26 @@ function shipmentStageIndex(orderStatus, shipmentStatus) {
   return SHIPMENT_STAGES.findIndex(s => s.id === id);
 }
 
+/* A parcel handed to the carrier more than AUTO_DELIVER_DAYS ago counts as
+   delivered (owner's rule, 2026-12-20): a returning customer otherwise found the
+   old order still "ส่งให้ขนส่ง" next to the new one and mixed up the numbers.
+   Derived on read, never written, so changing the rule changes every order and a
+   real "delivered" stamp is never overwritten. Clock: shippedAt, else the order
+   date (label-born orders carry no shippedAt). */
+const AUTO_DELIVER_DAYS = 10;
+function autoDeliveredAt(o) {
+  if (!o || o.status !== "shipped" || !String(o.tracking || "").trim()) return "";
+  let t = Date.parse(o.shippedAt || "");
+  if (!Number.isFinite(t) && /^\d{4}-\d{2}-\d{2}$/.test(o.dateIso || "")) t = Date.parse(o.dateIso + "T23:59:59+07:00");
+  if (!Number.isFinite(t)) return "";
+  const due = t + AUTO_DELIVER_DAYS * 86400000;
+  return Date.now() >= due ? new Date(due).toISOString() : "";
+}
+function withAutoDelivered(o) {
+  const at = autoDeliveredAt(o);
+  return at ? { ...o, status: "delivered", deliveredAt: o.deliveredAt || at, autoDelivered: true } : o;
+}
+
 /* "TH1, TH2" or "TH1 TH2" in one tracking field = several boxes. Returns the
    distinct numbers in their stored order. */
 function splitTrackingNumbers(t) {
@@ -190,7 +210,7 @@ function CarrierLogo({ cfg, size = 56 }) {
   return <span aria-hidden="true" style={{ ...box, width: size, background: cfg.bg, color: cfg.fg, fontWeight: 800, fontSize: Math.round(size * 0.32) }}>{cfg.short || "?"}</span>;
 }
 
-Object.assign(window, {
+Object.assign(window, { AUTO_DELIVER_DAYS, autoDeliveredAt, withAutoDelivered,
   CARRIER_CONFIG, CUSTOM_CARRIER, carrierById, resolveCarrier, cleanTrackingNumber, safeTrackUrl,
   carrierTrackLink, SHIPMENT_STAGES, shipmentStageIndex, splitTrackingNumbers, CarrierLogo,
 });

@@ -422,7 +422,7 @@ function buildOrders() {
     for (const o of src) {
       if (seen.has(o.id)) continue;
       seen.add(o.id);
-      out.push({ ...o, ...(overrides[o.id] || {}) });
+      out.push(withAutoDelivered({ ...o, ...(overrides[o.id] || {}) }));
     }
   }
   return out.filter(o => !o.deleted);
@@ -477,7 +477,7 @@ function useOrders() {
       for (const o of src) {
         if (seen.has(o.id)) continue;
         seen.add(o.id);
-        out.push({ ...o, ...(overrides[o.id] || {}) });
+        out.push(withAutoDelivered({ ...o, ...(overrides[o.id] || {}) }));
       }
     }
     return out.filter(o => !o.deleted);
@@ -489,7 +489,7 @@ const TRACK_STAGES = [
   { id: "picking",   label: "กำลังจัดเตรียม", icon: Icons.Box },
   { id: "packed",    label: "พร้อมส่ง",       icon: Icons.Pkg },
   { id: "shipped",   label: "ส่งให้ขนส่ง",     icon: Icons.Truck },
-  { id: "delivered", label: "ถึงปลายทาง",     icon: Icons.Door }
+  { id: "delivered", label: "จัดส่งสำเร็จ",   icon: Icons.Door }
 ];
 
 const stageIndex = (status) => TRACK_STAGES.findIndex(s => s.id === status);
@@ -716,7 +716,7 @@ function TrackingPage({ pushToast, store, focus }) {
       <div className="grid-3">
         <SmallStat label="ออร์เดอร์ทั้งหมด" value={counts.total} tone="info" hint="ในระบบติดตาม"/>
         <SmallStat label="รอใส่เลขพัสดุ" value={counts.waiting} tone={counts.waiting > 0 ? "warning" : "success"} hint={counts.waiting > 0 ? "ต้องเพิ่มเลขพัสดุ" : "ครบถ้วน"}/>
-        <SmallStat label="ส่งให้ขนส่งแล้ว" value={counts.shipped} tone="success" hint={`ถึงปลายทาง ${counts.delivered} ออร์เดอร์`}/>
+        <SmallStat label="ส่งให้ขนส่งแล้ว" value={counts.shipped} tone="success" hint={`จัดส่งสำเร็จ ${counts.delivered} ออร์เดอร์`}/>
       </div>
 
       <div className="card" style={{ padding: 14 }}>
@@ -2350,8 +2350,9 @@ function CustomerLookup() {
    webhook result lands; nothing sets it today. */
 function groupCustomerOrders(rows) {
   const byId = new Map();
-  (rows || []).forEach(o => {
-    if (!o || !o.id) return;
+  (rows || []).forEach(row => {
+    if (!row || !row.id) return;
+    const o = withAutoDelivered(row);   // track-lookup rows arrive raw from the server
     let g = byId.get(o.id);
     if (!g) { g = { ...o, shipments: [] }; byId.set(o.id, g); }
     if (!g.shippedAt && o.shippedAt) g.shippedAt = o.shippedAt;
@@ -2362,8 +2363,11 @@ function groupCustomerOrders(rows) {
       g.shipments.push({ carrier: o.carrier || "", tracking: t, status: o.status, shipmentStatus: o.shipmentStatus || "" });
     });
     if (!g.carrier && o.carrier) g.carrier = o.carrier;
+    if (o.autoDelivered) g.autoDelivered = true;
   });
-  return [...byId.values()];
+  // Newest first, so a returning customer's new parcel sits above the delivered ones.
+  const when = g => Date.parse(g.shippedAt || "") || Date.parse((g.dateIso || "") + "T12:00:00+07:00") || 0;
+  return [...byId.values()].sort((a, b) => when(b) - when(a));
 }
 
 // The order's headline stage = its least-advanced box, so one box still on the
@@ -2377,6 +2381,7 @@ function customerOrderStage(order) {
 function CustomerOrderCard({ order, onOpen }) {
   const first = order.shipments[0];
   const cfg = resolveCarrier(first ? first.carrier : order.carrier);
+  const done = SHIPMENT_STAGES[customerOrderStage(order)].id === "delivered";
   return (
     <button onClick={onOpen} className="trk-result">
       {cfg ? <CarrierLogo cfg={cfg} size={40}/> : <span className="trk-result-ph"><Icons.Box size={18}/></span>}
@@ -2389,7 +2394,7 @@ function CustomerOrderCard({ order, onOpen }) {
       </span>
       {/* No stage word: the shop can't see the carrier's progress, so a pill read "stuck".
           Customers check the latest status with the carrier themselves. */}
-      <span className={"trk-pill" + (first ? " is-ship" : "")}>{first ? "ดูเลขพัสดุ" : "กำลังเตรียมจัดส่ง"}</span>
+      <span className={"trk-pill" + (done ? " is-ok" : first ? " is-ship" : "")}>{done ? "จัดส่งสำเร็จ" : first ? "ดูเลขพัสดุ" : "กำลังเตรียมจัดส่ง"}</span>
       <Icons.Chev size={14} style={{ color: "var(--muted)", flexShrink: 0 }}/>
     </button>
   );
@@ -2504,7 +2509,7 @@ function CustomerOrderDetail({ order, store, onBack }) {
   const pill = delivered ? { cls: "is-ok", text: "จัดส่งสำเร็จแล้ว", icon: <Icons.Check size={14} stroke={2.6}/> }
     : preparing ? { cls: "is-wait", text: "กำลังเตรียมจัดส่ง", icon: <Icons.History size={14}/> }
     : { cls: "is-ship", text: idx >= 2 ? SHIPMENT_STAGES[idx].label + (idx === 2 ? "แล้ว" : "") : SHIPMENT_STAGES[idx].label, icon: <Icons.Truck size={14}/> };
-  const dateLine = delivered && deliveredOn ? "รับสินค้าเมื่อ " + deliveredOn
+  const dateLine = delivered && deliveredOn && !order.autoDelivered ? "รับสินค้าเมื่อ " + deliveredOn
     : idx >= 2 && shippedOn ? "จัดส่งเมื่อ " + shippedOn
     : order.date ? "สั่งซื้อเมื่อ " + order.date : "";
 
@@ -2524,7 +2529,7 @@ function CustomerOrderDetail({ order, store, onBack }) {
             <div className="trk-order-id">{order.id}</div>
           </div>
           <div className="trk-head-r">
-            {(preparing || !cur) && <span className={"trk-pill2 " + pill.cls}>{pill.icon}{pill.text}</span>}
+            {(preparing || !cur || delivered) && <span className={"trk-pill2 " + pill.cls}>{pill.icon}{pill.text}</span>}
             {dateLine && <div className="trk-head-date">{dateLine}</div>}
           </div>
         </div>
