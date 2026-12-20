@@ -422,7 +422,7 @@ function buildOrders() {
     for (const o of src) {
       if (seen.has(o.id)) continue;
       seen.add(o.id);
-      out.push({ ...o, ...(overrides[o.id] || {}) });
+      out.push(withAutoDelivered({ ...o, ...(overrides[o.id] || {}) }));
     }
   }
   return out.filter(o => !o.deleted);
@@ -477,7 +477,7 @@ function useOrders() {
       for (const o of src) {
         if (seen.has(o.id)) continue;
         seen.add(o.id);
-        out.push({ ...o, ...(overrides[o.id] || {}) });
+        out.push(withAutoDelivered({ ...o, ...(overrides[o.id] || {}) }));
       }
     }
     return out.filter(o => !o.deleted);
@@ -489,7 +489,7 @@ const TRACK_STAGES = [
   { id: "picking",   label: "กำลังจัดเตรียม", icon: Icons.Box },
   { id: "packed",    label: "พร้อมส่ง",       icon: Icons.Pkg },
   { id: "shipped",   label: "ส่งให้ขนส่ง",     icon: Icons.Truck },
-  { id: "delivered", label: "ถึงปลายทาง",     icon: Icons.Door }
+  { id: "delivered", label: "จัดส่งสำเร็จ",   icon: Icons.Door }
 ];
 
 const stageIndex = (status) => TRACK_STAGES.findIndex(s => s.id === status);
@@ -716,7 +716,7 @@ function TrackingPage({ pushToast, store, focus }) {
       <div className="grid-3">
         <SmallStat label="ออร์เดอร์ทั้งหมด" value={counts.total} tone="info" hint="ในระบบติดตาม"/>
         <SmallStat label="รอใส่เลขพัสดุ" value={counts.waiting} tone={counts.waiting > 0 ? "warning" : "success"} hint={counts.waiting > 0 ? "ต้องเพิ่มเลขพัสดุ" : "ครบถ้วน"}/>
-        <SmallStat label="ส่งให้ขนส่งแล้ว" value={counts.shipped} tone="success" hint={`ถึงปลายทาง ${counts.delivered} ออร์เดอร์`}/>
+        <SmallStat label="ส่งให้ขนส่งแล้ว" value={counts.shipped} tone="success" hint={`จัดส่งสำเร็จ ${counts.delivered} ออร์เดอร์`}/>
       </div>
 
       <div className="card" style={{ padding: 14 }}>
@@ -2350,8 +2350,9 @@ function CustomerLookup() {
    webhook result lands; nothing sets it today. */
 function groupCustomerOrders(rows) {
   const byId = new Map();
-  (rows || []).forEach(o => {
-    if (!o || !o.id) return;
+  (rows || []).forEach(row => {
+    if (!row || !row.id) return;
+    const o = withAutoDelivered(row);   // track-lookup rows arrive raw from the server
     let g = byId.get(o.id);
     if (!g) { g = { ...o, shipments: [] }; byId.set(o.id, g); }
     if (!g.shippedAt && o.shippedAt) g.shippedAt = o.shippedAt;
@@ -2362,8 +2363,11 @@ function groupCustomerOrders(rows) {
       g.shipments.push({ carrier: o.carrier || "", tracking: t, status: o.status, shipmentStatus: o.shipmentStatus || "" });
     });
     if (!g.carrier && o.carrier) g.carrier = o.carrier;
+    if (o.autoDelivered) g.autoDelivered = true;
   });
-  return [...byId.values()];
+  // Newest first, so a returning customer's new parcel sits above the delivered ones.
+  const when = g => Date.parse(g.shippedAt || "") || Date.parse((g.dateIso || "") + "T12:00:00+07:00") || 0;
+  return [...byId.values()].sort((a, b) => when(b) - when(a));
 }
 
 // The order's headline stage = its least-advanced box, so one box still on the
@@ -2375,10 +2379,9 @@ function customerOrderStage(order) {
 }
 
 function CustomerOrderCard({ order, onOpen }) {
-  const idx = customerOrderStage(order);
-  const stage = SHIPMENT_STAGES[idx];
   const first = order.shipments[0];
   const cfg = resolveCarrier(first ? first.carrier : order.carrier);
+  const done = SHIPMENT_STAGES[customerOrderStage(order)].id === "delivered";
   return (
     <button onClick={onOpen} className="trk-result">
       {cfg ? <CarrierLogo cfg={cfg} size={40}/> : <span className="trk-result-ph"><Icons.Box size={18}/></span>}
@@ -2389,7 +2392,9 @@ function CustomerOrderCard({ order, onOpen }) {
           {order.date ? " · " + order.date : ""}
         </span>
       </span>
-      <span className={"trk-pill" + (idx >= 2 ? " is-ship" : "")}>{stage.label}</span>
+      {/* No stage word: the shop can't see the carrier's progress, so a pill read "stuck".
+          Customers check the latest status with the carrier themselves. */}
+      <span className={"trk-pill" + (done ? " is-ok" : first ? " is-ship" : "")}>{done ? "จัดส่งสำเร็จ" : first ? "ดูเลขพัสดุ" : "กำลังเตรียมจัดส่ง"}</span>
       <Icons.Chev size={14} style={{ color: "var(--muted)", flexShrink: 0 }}/>
     </button>
   );
@@ -2430,6 +2435,10 @@ function CustomerShipment({ shipment, ctaRef }) {
   const num = link.tracking || shipment.tracking;
   const [copied, setCopied] = useStateTrk(false);
   const copy = () => trkCopyText(num).then(ok => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1800); } });
+  const [linkCopied, setLinkCopied] = useStateTrk(false);
+  // Deep links carry the number; for carriers without one, copy number + link together.
+  const shareText = link.url ? (link.deepLink ? link.url : num + "\n" + link.url) : num;
+  const copyLink = () => trkCopyText(shareText).then(ok => { if (ok) { setLinkCopied(true); setTimeout(() => setLinkCopied(false), 1800); } });
   const name = cfg ? (cfg.ctaName || cfg.name) : "ขนส่ง";
   return (
     <>
@@ -2462,10 +2471,13 @@ function CustomerShipment({ shipment, ctaRef }) {
             onClick={() => { if (!link.deepLink) trkCopyText(num); }}>
             <span aria-hidden="true">🚚</span> ติดตามพัสดุกับ {name} <TrkOutIcon/>
           </a>
-          <div className="trk-cta-note">กดเพื่อตรวจสอบสถานะล่าสุดจากบริษัทขนส่ง</div>
+          <button type="button" className={"trk-linkcopy" + (linkCopied ? " is-ok" : "")} onClick={copyLink}>
+            {linkCopied ? <><Icons.Check size={16}/> คัดลอกลิงก์แล้ว</> : <><TrkCopyIcon/> คัดลอกลิงก์ติดตามพัสดุ</>}
+          </button>
+          <div className="trk-cta-note">สถานะพัสดุล่าสุดดูได้ที่เว็บไซต์ของ {name} — กดปุ่มด้านบน หรือคัดลอกเลข/ลิงก์ไปตรวจสอบได้เลย</div>
         </>
       ) : (
-        <div className="trk-hint-box">นำเลขพัสดุด้านบนไปตรวจสอบที่เว็บไซต์หรือแอปของ {cfg ? cfg.name : "บริษัทขนส่ง"}</div>
+        <div className="trk-hint-box">สถานะพัสดุล่าสุดดูได้ที่เว็บไซต์หรือแอปของ {cfg ? cfg.name : "บริษัทขนส่ง"} — คัดลอกเลขพัสดุด้านบนไปตรวจสอบได้เลย</div>
       )}
     </>
   );
@@ -2497,14 +2509,9 @@ function CustomerOrderDetail({ order, store, onBack }) {
   const pill = delivered ? { cls: "is-ok", text: "จัดส่งสำเร็จแล้ว", icon: <Icons.Check size={14} stroke={2.6}/> }
     : preparing ? { cls: "is-wait", text: "กำลังเตรียมจัดส่ง", icon: <Icons.History size={14}/> }
     : { cls: "is-ship", text: idx >= 2 ? SHIPMENT_STAGES[idx].label + (idx === 2 ? "แล้ว" : "") : SHIPMENT_STAGES[idx].label, icon: <Icons.Truck size={14}/> };
-  const dateLine = delivered && deliveredOn ? "รับสินค้าเมื่อ " + deliveredOn
+  const dateLine = delivered && deliveredOn && !order.autoDelivered ? "รับสินค้าเมื่อ " + deliveredOn
     : idx >= 2 && shippedOn ? "จัดส่งเมื่อ " + shippedOn
     : order.date ? "สั่งซื้อเมื่อ " + order.date : "";
-
-  // Timeline: the shop's three steps collapse into one once handed over (as the
-  // reference design shows), then every carrier stage. Only real stamps get a date.
-  const stepFrom = idx >= 2 ? 2 : 0;
-  const stepTime = (id) => id === "handed_over" ? trkDateTime(order.shippedAt, true) : id === "delivered" ? trkDateTime(order.deliveredAt, true) : "";
 
   return (
     <div className={"trk-page" + (curLink && curLink.url ? " has-sticky" : "")}>
@@ -2522,7 +2529,7 @@ function CustomerOrderDetail({ order, store, onBack }) {
             <div className="trk-order-id">{order.id}</div>
           </div>
           <div className="trk-head-r">
-            <span className={"trk-pill2 " + pill.cls}>{pill.icon}{pill.text}</span>
+            {(preparing || !cur || delivered) && <span className={"trk-pill2 " + pill.cls}>{pill.icon}{pill.text}</span>}
             {dateLine && <div className="trk-head-date">{dateLine}</div>}
           </div>
         </div>
@@ -2563,29 +2570,6 @@ function CustomerOrderDetail({ order, store, onBack }) {
             })}
           </section>
         )}
-
-        <section className="trk-card">
-          <h3 className="trk-h" style={{ marginTop: 0 }}>สถานะการจัดส่ง</h3>
-          <ol className="trk-steps">
-            {SHIPMENT_STAGES.slice(stepFrom).map((s, j) => {
-              const i = j + stepFrom;
-              const done = i <= idx;
-              const time = done ? stepTime(s.id) : "";
-              return (
-                <li key={s.id} className={"trk-step" + (done ? " is-done" : "") + (i === idx ? " is-cur" : "")}>
-                  <span className="trk-step-dot">{done ? <Icons.Check size={14} stroke={2.8}/> : null}</span>
-                  <span>
-                    <span className="trk-step-l">{s.id === "handed_over" && done ? "ส่งให้ขนส่งแล้ว" : s.label}</span>
-                    {time && <span className="trk-step-t">{time}</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-          {idx >= 2 && !delivered && (
-            <div className="trk-note">สถานะระหว่างทางและการนำจ่ายดูได้ล่าสุดจากปุ่ม “ติดตามพัสดุ” ด้านบน</div>
-          )}
-        </section>
 
         {hasHelpPhone && (
           <div className="trk-help">มีคำถามเพิ่มเติม ติดต่อ {store.name || "ร้านค้า"} <StoreHelpPhone store={store}/></div>

@@ -3040,6 +3040,9 @@ button.pq-kpi.is-on { border-color: var(--accent); background: var(--accent-soft
 .trk-cta { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 60px; margin-top: 16px; padding: 12px 16px; border-radius: 14px; background: var(--trk-orange); color: #fff !important; font-size: 19px; font-weight: 800; text-align: center; text-decoration: none; box-shadow: 0 8px 20px rgb(255 106 19 / 0.28); box-sizing: border-box; }
 .trk-cta:active { background: var(--trk-orange-d); }
 .trk-cta:focus-visible { outline: 3px solid #111; outline-offset: 2px; }
+.trk-linkcopy { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; margin-top: 10px; padding: 10px 16px; border-radius: 14px; border: 2px solid var(--trk-orange); background: #fff; color: var(--trk-orange-d); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; box-sizing: border-box; }
+.trk-linkcopy.is-ok { border-color: #12813F; color: #12813F; }
+.trk-linkcopy:focus-visible { outline: 3px solid #111; outline-offset: 2px; }
 .trk-cta-note { margin-top: 10px; font-size: 14px; color: var(--trk-muted); text-align: center; }
 .trk-hint-box { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: #FFF4E5; font-size: 14px; line-height: 1.6; color: #6b3b00; }
 .trk-empty { text-align: center; padding: 28px 20px 30px; background: var(--trk-soft); border-color: transparent; box-shadow: none; }
@@ -3081,6 +3084,7 @@ button.pq-kpi.is-on { border-color: var(--accent); background: var(--accent-soft
 .trk-result-sub { display: block; margin-top: 2px; font-size: 13px; color: #6b6b6b; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .trk-pill { flex-shrink: 0; padding: 4px 10px; border-radius: 999px; background: #f4f4f4; font-size: 12px; font-weight: 600; color: #333; }
 .trk-pill.is-ship { background: #FFF1E8; color: #D9570C; }
+.trk-pill.is-ok { background: #E8F6EE; color: #12813F; }
 .trk-search .auth-card { width: 100%; box-sizing: border-box; }
 .trk-search .search { min-width: 0; }
 .trk-search .search input { min-width: 0; width: 100%; }
