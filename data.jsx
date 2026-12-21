@@ -5256,33 +5256,40 @@ function priceTagCode(sku, size) {
    text. items: [{ sku, name, copies? }]. Items with no shop price are skipped
    and reported, so a tag never goes out blank or with the online price.
    opts.size picks a size; opts.target renders into an existing window (preview)
-   instead of opening the print dialog. */
+   instead of opening the print dialog. opts.noPrice prints a STOCK tag (ป้าย
+   สินค้า, 2026-12-21): name + barcode + SKU with no price, for every product —
+   stuck on stock so a picker can check the piece against the order. The name
+   and SKU take the room the price had. */
 function printPriceTags(items, pushToast, opts) {
   const toast = (m) => { if (typeof pushToast === "function") pushToast(m); };
   const map = loadStorePrices();
   const list = (items || []).filter(Boolean);
-  const priced = list.filter(it => storePriceOf(it.sku, map) !== null);
+  const noPrice = !!(opts && opts.noPrice);
+  const priced = noPrice ? list : list.filter(it => storePriceOf(it.sku, map) !== null);
   const skipped = list.length - priced.length;
   if (!priced.length) { toast(list.length ? "สินค้าที่เลือกยังไม่ได้ตั้งราคาหน้าร้าน" : "ไม่มีสินค้าให้พิมพ์"); return; }
+  const what = noPrice ? "ป้ายสินค้า" : "ป้ายราคา";
   const size = (opts && opts.size && PRICE_TAG_SIZES.find(s => s.id === opts.size)) || priceTagSize();
   const target = opts && opts.target;
   if (!target) notePriceTagUse(size.id);
   const safe = escHtml;
   const H = size.h, W = size.w;
-  const tiny = !!size.tiny;
+  // A stock tag has no price line, so even a tiny one has room for a 2-line
+  // name and keeps its SKU — no one-line name / SKU swap.
+  const tiny = !!size.tiny && !noPrice;
   // Text scales from one base: the height, capped by the width so tall tags
   // (100×150) don't grow a price wider than the label.
   const base = Math.min(H, W * 0.75);
   const pad = H >= 40 ? 2.2 : H >= 25 ? 1.6 : 1.2;
-  const nameLines = tiny ? 1 : H >= 75 ? 3 : 2;
+  const nameLines = noPrice ? (H >= 75 ? 4 : H >= 40 ? 3 : 2) : tiny ? 1 : H >= 75 ? 3 : 2;
   const pt = (k, min) => Math.max(min, base * k).toFixed(1);
-  const bcH = Math.max(5, Math.min(base * 0.27, 22)).toFixed(1);
+  const bcH = (noPrice ? Math.max(5, Math.min(base * 0.34, 26)) : Math.max(5, Math.min(base * 0.27, 22))).toFixed(1);
   let squeezed = 0;
   const tags = [];
   const pages = [];   // phone PDF: [{ html, n }], one per run of identical pages
   priced.forEach(it => {
     const n = Math.max(1, Math.min(200, parseInt(it.copies, 10) || 1));
-    const price = storePriceOf(it.sku, map);
+    const price = noPrice ? null : storePriceOf(it.sku, map);
     const { code, svg: sized } = scannableBarcodeSvg(it.sku, size, bcH);
     if (code.squeezed) squeezed++;
     // Tiny tags: the name line holds the name, swapped for the SKU by fitNames()
@@ -5290,7 +5297,8 @@ function printPriceTags(items, pushToast, opts) {
     const nameEl = tiny
       ? `<div class="name" data-sku="${safe(it.sku)}">${safe(it.name || it.sku)}</div>`
       : `<div class="name">${safe(it.name || "")}</div>`;
-    const one = `<div class="tag${tiny ? " tiny" : ""}">${nameEl}<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div><div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
+    const priceEl = noPrice ? "" : `<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div>`;
+    const one = `<div class="tag${tiny ? " tiny" : ""}${noPrice ? " np" : ""}">${nameEl}${priceEl}<div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
     for (let i = 0; i < n; i++) tags.push(one);
   });
   /* Multi-across rolls (cols > 1: 2 or 3 tags side by side on one liner, the
@@ -5335,7 +5343,9 @@ ${P}.sheet{width:${PW}mm;height:${PH}mm;display:grid;grid-template-columns:repea
 ${P}.sheet:last-child{page-break-after:auto;break-after:auto}
 ${P}.sheet .tag{page-break-after:auto;break-after:auto;border-right:0.3mm dashed #000;border-bottom:0.3mm dashed #000}
 ${P}.sheet .tag:nth-child(${cols}n){border-right:0}
-${P}.sheet .tag:nth-child(n+${per - cols + 1}){border-bottom:0}`;
+${P}.sheet .tag:nth-child(n+${per - cols + 1}){border-bottom:0}${noPrice ? `
+${P}.np .name{font-size:${pt(0.27, 5.5)}pt;font-weight:600}
+${P}.np .sku{font-size:${pt(0.24, 5.5)}pt;font-weight:700}` : ""}`;
   const fitNamesIn = (root) => {
     const t = root.querySelectorAll(".tiny .name");
     for (let i = 0; i < t.length; i++) {
@@ -5356,13 +5366,13 @@ ${P}.sheet .tag:nth-child(n+${per - cols + 1}){border-bottom:0}`;
      PDF and open it in the in-app viewer (✕ ปิด / พิมพ์ / แชร์) — the same path
      ใบปะหน้า uses. */
   if (!target && _phonePrint()) {
-    _tagPagesToPdf(pages, tagCss(".__tq "), { w: PW, h: PH }, `price-tags_${size.id}.pdf`, pushToast, "ป้ายราคา", fitNamesIn).then(ok => { if (ok) warn(); });
+    _tagPagesToPdf(pages, tagCss(".__tq "), { w: PW, h: PH }, `${noPrice ? "stock-tags" : "price-tags"}_${size.id}.pdf`, pushToast, what, fitNamesIn).then(ok => { if (ok) warn(); });
     return;
   }
   const w = target || window.open("", "_blank", "width=520,height=420");
   if (!w) { toast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
   const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}}`;
-  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ป้ายราคา</title>
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${what}</title>
 <style>
 @page{size:${PW}mm ${PH}mm;margin:0}
 html,body{margin:0;padding:0;background:#fff;color:#000}
