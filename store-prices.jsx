@@ -66,24 +66,60 @@ function spAgo(iso) {
   return d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
 }
 
+/* Tag mode, remembered per device: ป้ายราคา (with the shop price) or ป้ายสินค้า
+   (no price — name + barcode + SKU, stuck on stock so a picker can check the
+   piece; owner request 2026-12-21). A stock tag needs no shop price, so in that
+   mode staff see and print the WHOLE catalog, not only priced SKUs. */
+const SP_TAG_MODE_LS = "ims_tag_no_price";
+function spLoadNoPrice() { try { return localStorage.getItem(SP_TAG_MODE_LS) === "1"; } catch (e) { return false; } }
+function useTagModeSP() {
+  const [noPrice, setNP] = useStateSP(spLoadNoPrice);
+  const set = (v) => { try { localStorage.setItem(SP_TAG_MODE_LS, v ? "1" : "0"); } catch (e) {} setNP(!!v); };
+  return [noPrice, set];
+}
+const spTagWord = (noPrice) => noPrice ? "ป้ายสินค้า" : "ป้ายราคา";
+const SP_BY_STOCK = "ตามจำนวนในสต็อก";
+/* One tag per piece in stock (at least 1, at most 200). */
+const spStockCopies = (p) => Math.max(1, Math.min(200, Math.floor(Number(p && p.qty) || 0)));
+
+function TagModeToggle({ value, onChange, mobile }) {
+  if (mobile) return (
+    <div className="m-chips-scroll" style={{ marginBottom: 0 }}>
+      <button type="button" className={"m-chip" + (!value ? " on" : "")} onClick={() => onChange(false)}>ป้ายราคา</button>
+      <button type="button" className={"m-chip" + (value ? " on" : "")} onClick={() => onChange(true)}>ป้ายสินค้า (ไม่มีราคา)</button>
+    </div>
+  );
+  return (
+    <div className="seg">
+      <button className={!value ? "on" : ""} onClick={() => onChange(false)}>ป้ายราคา</button>
+      <button className={value ? "on" : ""} onClick={() => onChange(true)}>ป้ายสินค้า (ไม่มีราคา)</button>
+    </div>
+  );
+}
+
 /* Ask how many tags per product, then print. One question for a batch. */
-async function spPrintWithCopies(products, pushToast, single) {
+async function spPrintWithCopies(products, pushToast, single, noPrice) {
   if (!products.length) return;
-  let copies = 1;
+  let copies = 1, byStock = false;
   const size = priceTagSize(), per = priceTagPerPage(size), word = priceTagPageWord(size);
+  const what = spTagWord(noPrice);
   if (typeof askForm === "function") {
     const r = await askForm({
-      title: single ? "พิมพ์ป้ายราคา" : `พิมพ์ป้ายราคา ${products.length} รายการ`,
-      message: `ขนาดป้าย ${size.label} — เปลี่ยนได้ที่ปุ่มขนาดป้าย` + (per > 1 ? ` · 1 ${word} = ${per} ดวง${single ? "" : " (สินค้าทุกตัวเรียงต่อกันในแผ่นเดียวกัน)"}` : ""),
+      title: single ? `พิมพ์${what}` : `พิมพ์${what} ${products.length} รายการ`,
+      message: (noPrice ? "ไม่มีราคา — ชื่อสินค้า + บาร์โค้ด + SKU สำหรับแปะสินค้าในสต็อก\n" : "")
+        + `ขนาดป้าย ${size.label} — เปลี่ยนได้ที่ปุ่มขนาดป้าย` + (per > 1 ? ` · 1 ${word} = ${per} ดวง${single ? "" : " (สินค้าทุกตัวเรียงต่อกันในแผ่นเดียวกัน)"}` : ""),
       // One product on a sheet/row size starts at a full page — 1 would print
-      // one tag and leave the rest of the label blank.
-      fields: [{ key: "n", label: single ? "จำนวนป้าย" : "จำนวนป้ายต่อสินค้า", value: String(single ? per : 1), type: "number" }],
+      // one tag and leave the rest of the label blank. A stock tag can instead
+      // go one per piece in stock.
+      fields: [{ key: "n", label: single ? "จำนวนป้าย" : "จำนวนป้ายต่อสินค้า", value: String(single ? per : 1), type: "number",
+        options: noPrice ? [SP_BY_STOCK] : undefined }],
       okLabel: "พิมพ์"
     });
     if (!r) return;
+    byStock = noPrice && r.n === SP_BY_STOCK;
     copies = Math.max(1, Math.min(200, parseInt(r.n, 10) || 1));
   }
-  printPriceTags(products.map(p => ({ sku: p.sku, name: p.name, copies })), pushToast);
+  printPriceTags(products.map(p => ({ sku: p.sku, name: p.name, copies: byStock ? spStockCopies(p) : copies })), pushToast, { noPrice: !!noPrice });
 }
 
 /* Owner bulk actions — shared by both forks. */
@@ -212,14 +248,18 @@ function StorePricePage({ pushToast, focus }) {
   const [spot, setSpot] = useStateSP(null);
   const [camOpen, setCamOpen] = useStateSP(false);
   const [sizeId, setSizeId] = useStateSP(() => priceTagSize().id);
+  const [noPrice, setNoPrice] = useTagModeSP();
   const inputRef = useRefSP(null);
   const owner = canEditStorePrices();
+  // Staff see only priced SKUs — except for stock tags, which need no price.
+  const seeAll = owner || noPrice;
+  const what = spTagWord(noPrice);
 
   useEffectSP(() => { inputRef.current && inputRef.current.focus(); }, []);
   useEffectSP(() => { if (focus && focus.sku) { setQ(focus.sku); setSpot(focus.sku); } }, [focus && focus.n]);
   useEffectSP(() => { setShowN(60); }, [q, filter]);
 
-  const rows = storePriceRows(q, owner ? filter : "priced", map);
+  const rows = storePriceRows(q, owner ? filter : noPrice ? "all" : "priced", map);
   const counts = storePriceCounts(map);
   const shown = rows.slice(0, showN);
   const selProducts = PRODUCTS.filter(p => sel.has(p.sku));
@@ -231,13 +271,13 @@ function StorePricePage({ pushToast, focus }) {
     setCamOpen(false);
     const p = storePriceExact(code);
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast("ไม่พบสินค้า: " + String(code || "").trim()); return; }
-    if (!owner && storePriceOf(p.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
+    if (!seeAll && storePriceOf(p.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     setQ(p.sku); setSpot(p.sku);
   };
   const onEnter = () => {
     const ex = storePriceExact(q);
-    if (ex && !owner && storePriceOf(ex.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
+    if (ex && !seeAll && storePriceOf(ex.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
     if (ex) { setSpot(ex.sku); if (typeof playScanBeep === "function") playScanBeep(); return; }
     if (rows.length === 1) setSpot(rows[0].sku);
   };
@@ -252,7 +292,7 @@ function StorePricePage({ pushToast, focus }) {
       <div className="page-head">
         <div>
           <h1 className="page-title">ราคาหน้าร้าน</h1>
-          <div className="page-sub">เช็คราคาขายหน้าร้านด้วยชื่อ / SKU / สแกนบาร์โค้ด และพิมพ์ป้ายราคาพร้อมบาร์โค้ดติดสินค้า{owner ? " — คลิกช่องราคาเพื่อแก้ไข" : ""}</div>
+          <div className="page-sub">เช็คราคาขายหน้าร้านด้วยชื่อ / SKU / สแกนบาร์โค้ด และพิมพ์ป้ายราคา หรือป้ายสินค้าไม่มีราคาพร้อมบาร์โค้ดติดสินค้า{owner ? " — คลิกช่องราคาเพื่อแก้ไข" : ""}</div>
         </div>
       </div>
 
@@ -275,10 +315,13 @@ function StorePricePage({ pushToast, focus }) {
               {tab("priced", "ตั้งราคาแล้ว", counts.priced)}
               {tab("unpriced", "ยังไม่ตั้งราคา", counts.unpriced)}
             </div>
+          ) : noPrice ? (
+            <span style={{ fontSize: 13, color: "var(--muted)" }}>สินค้าทั้งหมด <b className="tnum" style={{ color: "var(--fg)" }}>{counts.all}</b> รายการ</span>
           ) : (
             <span style={{ fontSize: 13, color: "var(--muted)" }}>สินค้าที่มีราคาหน้าร้าน <b className="tnum" style={{ color: "var(--fg)" }}>{counts.priced}</b> รายการ</span>
           )}
           <div className="spacer"/>
+          <TagModeToggle value={noPrice} onChange={setNoPrice}/>
           <span style={{ fontSize: 12, color: "var(--muted)" }}>ขนาดป้าย</span>
           <TagSizePicker value={sizeId} onChange={setSizeId}/>
         </div>
@@ -311,7 +354,7 @@ function StorePricePage({ pushToast, focus }) {
               <Barcode value={p.sku} height={44}/>
               <div className="row" style={{ gap: 8 }}>
                 {owner && <button className="btn" onClick={() => spEditOne(p, pushToast)}><Icons.Edit size={13}/> แก้ราคา</button>}
-                <button className="btn btn-primary" disabled={price === null} onClick={() => spPrintWithCopies([p], pushToast, true)}><Icons.Print size={13}/> พิมพ์ป้ายราคา</button>
+                <button className="btn btn-primary" disabled={price === null && !noPrice} onClick={() => spPrintWithCopies([p], pushToast, true, noPrice)}><Icons.Print size={13}/> พิมพ์{what}</button>
                 <button className="btn btn-ghost btn-icon" title="ปิด" onClick={() => setSpot(null)}><Icons.X size={14}/></button>
               </div>
             </div>
@@ -327,7 +370,7 @@ function StorePricePage({ pushToast, focus }) {
           {owner && <button className="btn btn-sm" onClick={async () => { if (await spBulkSetPrice(selProducts, pushToast)) setSel(new Set()); }}><Icons.Edit size={13}/> ตั้งราคาเดียวกัน</button>}
           {owner && <button className="btn btn-sm" onClick={async () => { if (await spBulkCopyOnline(selProducts, pushToast)) setSel(new Set()); }}><Icons.Refresh size={13}/> ใช้ราคาออนไลน์</button>}
           {owner && <button className="btn btn-sm" onClick={async () => { if (await spBulkClear(selProducts, pushToast)) setSel(new Set()); }}><Icons.Trash size={13}/> ลบราคา</button>}
-          <button className="btn btn-sm btn-primary" onClick={() => spPrintWithCopies(selProducts, pushToast)}><Icons.Print size={13}/> พิมพ์ป้ายราคา</button>
+          <button className="btn btn-sm btn-primary" onClick={() => spPrintWithCopies(selProducts, pushToast, false, noPrice)}><Icons.Print size={13}/> พิมพ์{what}</button>
         </div>
       )}
 
@@ -344,7 +387,7 @@ function StorePricePage({ pushToast, focus }) {
           <tbody>
             {shown.length === 0 && (
               <tr><td colSpan={owner ? 6 : 5} style={{ textAlign: "center", padding: 36, color: "var(--muted)", fontSize: 13 }}>
-                {q.trim() ? `ไม่พบสินค้า "${q}"${owner ? "" : " ที่มีราคาหน้าร้าน"}` : (filter === "priced" || !owner) ? "ยังไม่มีสินค้าที่ตั้งราคาหน้าร้าน" : "ไม่มีสินค้า"}
+                {q.trim() ? `ไม่พบสินค้า "${q}"${seeAll ? "" : " ที่มีราคาหน้าร้าน"}` : ((owner && filter === "priced") || !seeAll) ? "ยังไม่มีสินค้าที่ตั้งราคาหน้าร้าน" : "ไม่มีสินค้า"}
               </td></tr>
             )}
             {shown.map(p => {
@@ -375,8 +418,8 @@ function StorePricePage({ pushToast, focus }) {
                   {owner && <td className="t-num" style={{ color: "var(--muted)" }}>{Number(p.price) > 0 ? "฿" + fmtStorePrice(p.price) : "—"}</td>}
                   <td className="t-num tnum">{eq}</td>
                   <td>
-                    <button className="btn btn-sm btn-ghost" title={price === null ? "ยังไม่ได้ตั้งราคาหน้าร้าน" : "พิมพ์ป้ายราคา"} disabled={price === null}
-                      onClick={() => spPrintWithCopies([p], pushToast, true)}><Icons.Print size={13}/></button>
+                    <button className="btn btn-sm btn-ghost" title={price === null && !noPrice ? "ยังไม่ได้ตั้งราคาหน้าร้าน" : "พิมพ์" + what} disabled={price === null && !noPrice}
+                      onClick={() => spPrintWithCopies([p], pushToast, true, noPrice)}><Icons.Print size={13}/></button>
                   </td>
                 </tr>
               );
@@ -396,7 +439,7 @@ function StorePricePage({ pushToast, focus }) {
 }
 
 /* ─────────────────────────── MOBILE ─────────────────────────── */
-function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
+function MStorePriceSheet({ p, onClose, pushToast, owner, map, noPrice, setNoPrice }) {
   const images = typeof useProductImages === "function" ? useProductImages() : {};
   const [sizeId, setSizeId] = useStateSP(() => priceTagSize().id);
   const tagSize = PRICE_TAG_SIZES.find(s => s.id === sizeId) || priceTagSize();
@@ -408,6 +451,8 @@ function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
   const price = storePriceOf(p.sku, map);
   const ent = storePriceEntry(p.sku, map);
   const url = typeof resolveProductImage === "function" ? resolveProductImage(p.sku, images) : "";
+  const canPrint = price !== null || noPrice;
+  const stockN = spStockCopies(p);
   return (
     <>
       <div className="m-sheet-backdrop" onClick={onClose}/>
@@ -439,13 +484,17 @@ function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
           <div style={{ textAlign: "center" }}>
             <Barcode value={p.sku} height={46}/>
           </div>
-          {price !== null && (
+          <div>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>แบบป้าย</div>
+            <TagModeToggle value={noPrice} onChange={setNoPrice} mobile/>
+          </div>
+          {canPrint && (
             <div>
               <div style={{ fontSize: 13, marginBottom: 6 }}>ขนาดป้าย</div>
               <TagSizePicker value={sizeId} onChange={pickSize} mobile/>
             </div>
           )}
-          {price !== null && (
+          {canPrint && (
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span style={{ fontSize: 13, flex: 1 }}>จำนวนป้าย</span>
@@ -463,13 +512,19 @@ function MStorePriceSheet({ p, onClose, pushToast, owner, map }) {
                     : <button type="button" className="m-chip" onClick={() => setCopies(c => Math.min(200, c + per))}>+1 {word}</button>}
                 </div>
               )}
+              {noPrice && Number(p.qty) > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                  <span style={{ fontSize: 12, color: "var(--muted)", flex: 1 }}>คงเหลือในสต็อก {Number(p.qty)} ชิ้น</span>
+                  <button type="button" className={"m-chip" + (copies === stockN ? " on" : "")} onClick={() => setCopies(stockN)}>1 ป้าย / ชิ้น ({stockN})</button>
+                </div>
+              )}
             </div>
           )}
         </div>
         <div className="m-sheet-foot" style={{ display: "flex", gap: 8 }}>
           {owner && <button className="m-btn-big" style={{ flex: 1, background: "var(--surface-2)", color: "var(--fg)" }} onClick={() => spEditOne(p, pushToast)}><Icons.Edit size={15}/> แก้ราคา</button>}
-          <button className="m-btn-big" style={{ flex: 1.4, opacity: price === null ? 0.5 : 1 }} disabled={price === null}
-            onClick={() => printPriceTags([{ sku: p.sku, name: p.name, copies }], pushToast, { size: sizeId })}><Icons.Print size={15}/> พิมพ์ป้ายราคา</button>
+          <button className="m-btn-big" style={{ flex: 1.4, opacity: canPrint ? 1 : 0.5 }} disabled={!canPrint}
+            onClick={() => printPriceTags([{ sku: p.sku, name: p.name, copies }], pushToast, { size: sizeId, noPrice })}><Icons.Print size={15}/> พิมพ์{spTagWord(noPrice)}</button>
         </div>
       </div>
     </>
@@ -488,13 +543,15 @@ function MStorePrice({ ctx }) {
   const [selecting, setSelecting] = useStateSP(false);
   const [sel, setSel] = useStateSP(() => new Set());
   const [sizeId, setSizeId] = useStateSP(() => priceTagSize().id);
+  const [noPrice, setNoPrice] = useTagModeSP();
   const owner = canEditStorePrices();
+  const seeAll = owner || noPrice;
   const pushToast = ctx.pushToast;
 
   useEffectSP(() => () => setCamOpen(false), []);
   useEffectSP(() => { setShowN(40); }, [q, filter]);
 
-  const rows = storePriceRows(q, owner ? filter : "priced", map);
+  const rows = storePriceRows(q, owner ? filter : noPrice ? "all" : "priced", map);
   const counts = storePriceCounts(map);
   const shown = rows.slice(0, showN);
   const selProducts = PRODUCTS.filter(p => sel.has(p.sku));
@@ -505,7 +562,7 @@ function MStorePrice({ ctx }) {
     setCamOpen(false);
     const p = storePriceExact(code);
     if (!p) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast("ไม่พบสินค้า: " + String(code || "").trim()); return; }
-    if (!owner && storePriceOf(p.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
+    if (!seeAll && storePriceOf(p.sku) === null) { if (typeof playScanErrorBeep === "function") playScanErrorBeep(); pushToast(SP_NO_PRICE_MSG); return; }
     if (typeof playScanBeep === "function") playScanBeep();
     setOpen(p.sku);
   };
@@ -528,8 +585,11 @@ function MStorePrice({ ctx }) {
         <div className="m-search">
           <Icons.Search size={16} style={{ color: "var(--muted)" }}/>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="ชื่อสินค้า / SKU / สแกนบาร์โค้ด..."
-            onKeyDown={e => { if (e.key === "Enter") { const ex = storePriceExact(q); if (ex && !owner && storePriceOf(ex.sku) === null) pushToast(SP_NO_PRICE_MSG); else if (ex) setOpen(ex.sku); else if (rows.length === 1) setOpen(rows[0].sku); } }}/>
+            onKeyDown={e => { if (e.key === "Enter") { const ex = storePriceExact(q); if (ex && !seeAll && storePriceOf(ex.sku) === null) pushToast(SP_NO_PRICE_MSG); else if (ex) setOpen(ex.sku); else if (rows.length === 1) setOpen(rows[0].sku); } }}/>
           {q && <button onClick={() => setQ("")} aria-label="ล้าง" style={{ border: "none", background: "none", color: "var(--muted)", cursor: "pointer", padding: 2, display: "grid", placeItems: "center" }}><Icons.X size={14}/></button>}
+        </div>
+        <div style={{ marginBottom: 8 }}>
+          <TagModeToggle value={noPrice} onChange={setNoPrice} mobile/>
         </div>
         {owner ? (
           <div className="m-chips-scroll" style={{ marginBottom: 8 }}>
@@ -537,19 +597,21 @@ function MStorePrice({ ctx }) {
             {chip("priced", "ตั้งราคาแล้ว", counts.priced)}
             {chip("unpriced", "ยังไม่ตั้งราคา", counts.unpriced)}
           </div>
+        ) : noPrice ? (
+          <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 2px 8px" }}>สินค้าทั้งหมด <b className="tnum" style={{ color: "var(--fg)" }}>{counts.all}</b> รายการ</div>
         ) : (
           <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 2px 8px" }}>สินค้าที่มีราคาหน้าร้าน <b className="tnum" style={{ color: "var(--fg)" }}>{counts.priced}</b> รายการ</div>
         )}
         {selecting && (
           <div style={{ marginBottom: 8 }}>
-            <div style={{ fontSize: 11, color: "var(--muted)", margin: "0 2px 6px" }}>ขนาดป้ายราคา</div>
+            <div style={{ fontSize: 11, color: "var(--muted)", margin: "0 2px 6px" }}>ขนาด{spTagWord(noPrice)}</div>
             <TagSizePicker value={sizeId} onChange={setSizeId} mobile/>
           </div>
         )}
 
         {shown.length === 0 ? (
           <div className="m-card" style={{ padding: "28px 16px", textAlign: "center", color: "var(--muted)", fontSize: 13 }}>
-            {q.trim() ? `ไม่พบสินค้า "${q}"${owner ? "" : " ที่มีราคาหน้าร้าน"}` : (filter === "priced" || !owner) ? "ยังไม่มีสินค้าที่ตั้งราคาหน้าร้าน" : "ไม่มีสินค้า"}
+            {q.trim() ? `ไม่พบสินค้า "${q}"${seeAll ? "" : " ที่มีราคาหน้าร้าน"}` : ((owner && filter === "priced") || !seeAll) ? "ยังไม่มีสินค้าที่ตั้งราคาหน้าร้าน" : "ไม่มีสินค้า"}
           </div>
         ) : shown.map(p => {
           const price = storePriceOf(p.sku, map);
@@ -591,11 +653,11 @@ function MStorePrice({ ctx }) {
           <span style={{ fontSize: 12, flex: 1 }}>เลือก {sel.size} รายการ</span>
           {owner && <button className="m-action" title="ตั้งราคาเดียวกัน" aria-label="ตั้งราคาเดียวกัน" style={{ background: "rgba(255,255,255,0.15)", color: "white", width: 36, height: 36 }} onClick={async () => { if (await spBulkSetPrice(selProducts, pushToast)) endSelect(); }}><Icons.Edit size={14}/></button>}
           {owner && <button className="m-action" title="ใช้ราคาออนไลน์" aria-label="ใช้ราคาออนไลน์" style={{ background: "rgba(255,255,255,0.15)", color: "white", width: 36, height: 36 }} onClick={async () => { if (await spBulkCopyOnline(selProducts, pushToast)) endSelect(); }}><Icons.Refresh size={14}/></button>}
-          <button className="m-action" title="พิมพ์ป้ายราคา" aria-label="พิมพ์ป้ายราคา" style={{ background: "var(--accent)", color: "white", width: 36, height: 36 }} onClick={() => spPrintWithCopies(selProducts, pushToast)}><Icons.Print size={14}/></button>
+          <button className="m-action" title={"พิมพ์" + spTagWord(noPrice)} aria-label={"พิมพ์" + spTagWord(noPrice)} style={{ background: "var(--accent)", color: "white", width: 36, height: 36 }} onClick={() => spPrintWithCopies(selProducts, pushToast, false, noPrice)}><Icons.Print size={14}/></button>
         </div>
       )}
 
-      {openP && <MStorePriceSheet p={openP} map={map} owner={owner} pushToast={pushToast} onClose={() => setOpen(null)}/>}
+      {openP && <MStorePriceSheet p={openP} map={map} owner={owner} noPrice={noPrice} setNoPrice={setNoPrice} pushToast={pushToast} onClose={() => setOpen(null)}/>}
       {camOpen && typeof CameraScanner === "function" && <CameraScanner onScan={onScan} onClose={() => setCamOpen(false)}/>}
     </>
   );
