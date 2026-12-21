@@ -5258,8 +5258,10 @@ function priceTagCode(sku, size) {
    opts.size picks a size; opts.target renders into an existing window (preview)
    instead of opening the print dialog. opts.noPrice prints a STOCK tag (ป้าย
    สินค้า, 2026-12-21): name + barcode + SKU with no price, for every product —
-   stuck on stock so a picker can check the piece against the order. The name
-   and SKU take the room the price had. */
+   stuck on stock so a picker can check the piece against the order. There the
+   SKU is the biggest thing on the tag (owner: "code bigger than the barcode,
+   easy to pick"): name → big bold SKU (shrunk to fit one line) → smaller
+   barcode. */
 function printPriceTags(items, pushToast, opts) {
   const toast = (m) => { if (typeof pushToast === "function") pushToast(m); };
   const map = loadStorePrices();
@@ -5281,9 +5283,9 @@ function printPriceTags(items, pushToast, opts) {
   // (100×150) don't grow a price wider than the label.
   const base = Math.min(H, W * 0.75);
   const pad = H >= 40 ? 2.2 : H >= 25 ? 1.6 : 1.2;
-  const nameLines = noPrice ? (H >= 75 ? 4 : H >= 40 ? 3 : 2) : tiny ? 1 : H >= 75 ? 3 : 2;
+  const nameLines = noPrice ? (H >= 75 ? 3 : H >= 30 ? 2 : 1) : tiny ? 1 : H >= 75 ? 3 : 2;
   const pt = (k, min) => Math.max(min, base * k).toFixed(1);
-  const bcH = (noPrice ? Math.max(5, Math.min(base * 0.34, 26)) : Math.max(5, Math.min(base * 0.27, 22))).toFixed(1);
+  const bcH = (noPrice ? Math.max(4.5, Math.min(base * 0.22, 18)) : Math.max(5, Math.min(base * 0.27, 22))).toFixed(1);
   let squeezed = 0;
   const tags = [];
   const pages = [];   // phone PDF: [{ html, n }], one per run of identical pages
@@ -5298,7 +5300,9 @@ function printPriceTags(items, pushToast, opts) {
       ? `<div class="name" data-sku="${safe(it.sku)}">${safe(it.name || it.sku)}</div>`
       : `<div class="name">${safe(it.name || "")}</div>`;
     const priceEl = noPrice ? "" : `<div class="price"><span class="cur">฿</span>${safe(fmtStorePrice(price))}</div>`;
-    const one = `<div class="tag${tiny ? " tiny" : ""}${noPrice ? " np" : ""}">${nameEl}${priceEl}<div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
+    const one = noPrice
+      ? `<div class="tag np">${nameEl}<div class="sku">${safe(it.sku)}</div><div class="bc">${sized}</div></div>`
+      : `<div class="tag${tiny ? " tiny" : ""}">${nameEl}${priceEl}<div class="bc">${sized}</div><div class="sku">${safe(it.sku)}</div></div>`;
     for (let i = 0; i < n; i++) tags.push(one);
   });
   /* Multi-across rolls (cols > 1: 2 or 3 tags side by side on one liner, the
@@ -5344,8 +5348,8 @@ ${P}.sheet:last-child{page-break-after:auto;break-after:auto}
 ${P}.sheet .tag{page-break-after:auto;break-after:auto;border-right:0.3mm dashed #000;border-bottom:0.3mm dashed #000}
 ${P}.sheet .tag:nth-child(${cols}n){border-right:0}
 ${P}.sheet .tag:nth-child(n+${per - cols + 1}){border-bottom:0}${noPrice ? `
-${P}.np .name{font-size:${pt(0.27, 5.5)}pt;font-weight:600}
-${P}.np .sku{font-size:${pt(0.24, 5.5)}pt;font-weight:700}` : ""}`;
+${P}.np .name{font-size:${pt(0.22, 5.5)}pt${nameLines === 1 ? ";white-space:nowrap;text-overflow:ellipsis" : ""}}
+${P}.np .sku{font-family:'IBM Plex Sans Thai','Sarabun',Arial,sans-serif;font-size:${pt(0.5, 8)}pt;font-weight:800;letter-spacing:0;line-height:1.05;white-space:nowrap;word-break:normal;max-width:calc(100% - 1mm);overflow:hidden}` : ""}`;
   const fitNamesIn = (root) => {
     const t = root.querySelectorAll(".tiny .name");
     for (let i = 0; i < t.length; i++) {
@@ -5356,6 +5360,18 @@ ${P}.np .sku{font-size:${pt(0.24, 5.5)}pt;font-weight:700}` : ""}`;
       }
     }
   };
+  // Stock tags: shrink the big SKU until it fits one line; a SKU too long even
+  // at the floor wraps instead of being cut off.
+  const fitSkusIn = (root) => {
+    const t = root.querySelectorAll(".np .sku");
+    for (let i = 0; i < t.length; i++) {
+      const e = t[i];
+      let f = parseFloat(getComputedStyle(e).fontSize);
+      while (e.scrollWidth > e.clientWidth + 1 && f > 7) { f *= 0.92; e.style.fontSize = f + "px"; }
+      if (e.scrollWidth > e.clientWidth + 1) { e.style.whiteSpace = "normal"; e.style.wordBreak = "break-all"; }
+    }
+  };
+  const prep = (root) => { fitNamesIn(root); fitSkusIn(root); };
   const warn = () => {
     if (skipped) toast(`ข้าม ${skipped} รายการที่ยังไม่ตั้งราคาหน้าร้าน`);
     if (squeezed) toast(`${squeezed} รายการบาร์โค้ดอาจสแกนไม่ติดบนป้ายขนาดนี้ — เลือกป้ายที่กว้างขึ้น`);
@@ -5366,12 +5382,12 @@ ${P}.np .sku{font-size:${pt(0.24, 5.5)}pt;font-weight:700}` : ""}`;
      PDF and open it in the in-app viewer (✕ ปิด / พิมพ์ / แชร์) — the same path
      ใบปะหน้า uses. */
   if (!target && _phonePrint()) {
-    _tagPagesToPdf(pages, tagCss(".__tq "), { w: PW, h: PH }, `${noPrice ? "stock-tags" : "price-tags"}_${size.id}.pdf`, pushToast, what, fitNamesIn).then(ok => { if (ok) warn(); });
+    _tagPagesToPdf(pages, tagCss(".__tq "), { w: PW, h: PH }, `${noPrice ? "stock-tags" : "price-tags"}_${size.id}.pdf`, pushToast, what, prep).then(ok => { if (ok) warn(); });
     return;
   }
   const w = target || window.open("", "_blank", "width=520,height=420");
   if (!w) { toast("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่"); return; }
-  const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}}`;
+  const fitNames = `function fitNames(){var t=document.querySelectorAll('.tiny .name');for(var i=0;i<t.length;i++){var e=t[i];if(e.scrollWidth>e.clientWidth+1){e.textContent=e.getAttribute('data-sku');e.className='name skuname';var s=e.parentNode.querySelector('.sku');if(s)s.parentNode.removeChild(s);}}var k=document.querySelectorAll('.np .sku');for(var j=0;j<k.length;j++){var q=k[j],f=parseFloat(getComputedStyle(q).fontSize);while(q.scrollWidth>q.clientWidth+1&&f>7){f*=0.92;q.style.fontSize=f+'px';}if(q.scrollWidth>q.clientWidth+1){q.style.whiteSpace='normal';q.style.wordBreak='break-all';}}}`;
   w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${what}</title>
 <style>
 @page{size:${PW}mm ${PH}mm;margin:0}
