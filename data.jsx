@@ -3210,6 +3210,49 @@ function _orderChannelId(order) {
   const byName = CHANNEL_LIST.find(c => c.name === (order && order.channel));
   return byName ? byName.id : "other";
 }
+/* ── แก้แพลตฟอร์ม of an order keyed under the wrong one ──
+   Three places hold it and all must move together, or the order keeps showing /
+   counting under the old one: override `platform` (read off the label; it WINS in
+   the pack queue), override `channel`, and the `orders` row (channel, each line's
+   `ch`, `deductions`) which analytics read raw. No stock moves.
+   The row is written FIRST: a refused write changes nothing on screen; only a
+   connection failure is queued. An order split over several channels becomes one.
+   Returns { ok, name, queued? } | { ok:false, error }. */
+async function setOrderPlatform(order, chId, fromName) {
+  const c = CHANNEL_LIST.find(x => x.id === chId);
+  if (!order || !order.id || !c) return { ok: false, error: "ไม่พบออร์เดอร์หรือแพลตฟอร์ม" };
+  if (!canDo("sell")) return { ok: false, error: "ไม่มีสิทธิ์แก้แพลตฟอร์ม" };
+  const retag = (items) => items.map(li => (li ? { ...li, ch: c.id } : li));
+  const row = loadOrders().find(o => o.id === order.id);
+  let queued = false;
+  if (row) {
+    const lineItems = Array.isArray(row.lineItems) ? retag(row.lineItems) : row.lineItems;
+    const sum = (list) => (Array.isArray(list) ? list : []).reduce((s, x) => s + (Number(x && x.qty) || 0), 0);
+    const units = sum(row.deductions) || sum(lineItems);
+    const change = { channel: c.name, lineItems, deductions: units ? [{ id: c.id, name: c.name, color: c.color, qty: units }] : row.deductions };
+    const next = { ...row, ...change };
+    let err = "";
+    try { const res = await dbUpsertOrders([next]); err = (res && res.error) || ""; }
+    catch (e) { err = String((e && e.message) || e); }
+    if (/PERMISSION_OR_MISSING|row-level security|permission/i.test(err)) return { ok: false, error: "ไม่มีสิทธิ์แก้แพลตฟอร์มออร์เดอร์นี้" };
+    if (err) { queued = true; enqueueOfflineWrite("orders", [next]); }
+    const list = loadOrders().map(o => o.id === order.id ? { ...o, ...change } : o);
+    try { localStorage.setItem("ims_orders", JSON.stringify(list)); } catch (e) {}
+    window._DB_ORDERS = list;
+  }
+  const ov = ((typeof loadOrderOverrides === "function") ? loadOrderOverrides() : {})[order.id] || {};
+  const patch = { channel: c.name, platform: c.name };
+  if (Array.isArray(ov.addedItems) && ov.addedItems.length) patch.addedItems = retag(ov.addedItems);
+  if (typeof setOrderField === "function") setOrderField(order.id, patch);
+  if (typeof recordChange === "function") {
+    recordChange({
+      entity: "order", entityId: order.id, action: "update",
+      summary: `แก้แพลตฟอร์มออร์เดอร์ ${order.id} เป็น ${c.name}`,
+      changes: [{ label: "แพลตฟอร์ม", from: fromName || order.platform || order.channel || "—", to: c.name }]
+    });
+  }
+  return { ok: true, name: c.name, queued };
+}
 async function addItemsToPackOrder(order, lines, who) {
   if (!order || !order.id) return { ok: false, error: "ไม่พบออร์เดอร์" };
   const ch = _orderChannelId(order);
@@ -5675,7 +5718,7 @@ Object.assign(window, {
   skuBrandPrefix, guessBrandFromSku,
   ensureThaiAddrIndex, getThaiAddrIndex, parseThaiAddrTail,
   playScanBeep, playScanErrorBeep, genOrderId, snapLineItem, buildIssuePlan,
-  lastIssueChannel, rememberIssueChannel, issueShipFields, cancelOrdersAndRestock, addItemsToPackOrder, removeItemFromPackOrder, packOrderAdds, ISSUE_CARRIERS, issueOrderDate,
+  lastIssueChannel, rememberIssueChannel, issueShipFields, cancelOrdersAndRestock, setOrderPlatform, addItemsToPackOrder, removeItemFromPackOrder, packOrderAdds, ISSUE_CARRIERS, issueOrderDate,
   nowBkkLocal, stockOutStamp, stockOutAt, stockOutStampLabel, ledgerEventTime, ledgerTimeline,
   genOpId, claimCommit, releaseCommit, commitFingerprint, duplicateCommitToast,
   pendingStockDeltas, applyPendingStockDeltas, beginProductsFetch, hydrateProductsFromServer,

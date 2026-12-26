@@ -8149,8 +8149,9 @@ function MPackOrder({ ctx }) {
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{(typeof packCustomerName === "function" ? packCustomerName(order) : order.customer) || "—"}</div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-                {order.channel || "—"}{order.date ? " · " + order.date : ""}{order.ts ? " " + order.ts : ""}
+                {[order.date, order.ts].filter(Boolean).join(" ")}
               </div>
+              {typeof PackPlatformEdit === "function" && <div style={{ marginTop: 6 }}><PackPlatformEdit order={order} pushToast={ctx.pushToast}/></div>}
             </div>
             <span className="tnum" style={{ fontSize: 20, fontWeight: 700, flexShrink: 0, color: (isPacked || totals.complete) ? "var(--success)" : "var(--accent)" }}>
               {isPacked ? totals.need + " ชิ้น" : totals.got + "/" + totals.need}
