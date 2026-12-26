@@ -7628,8 +7628,7 @@ function PackQueue({ pushToast, goTo, user, focus }) {
                       )}
                     </td>
                     <td>
-                      {(() => { const pf = typeof packPlatformOf === "function" ? packPlatformOf(r.o) : (r.o.channel || "—");
-                        return <span className="pq-chan">{typeof ChannelMark === "function" && <ChannelMark channel={pf} size={22}/>}{pf}</span>; })()}
+                      {typeof PackPlatformEdit === "function" ? <PackPlatformEdit order={r.o} pushToast={pushToast}/> : (r.o.channel || "—")}
                     </td>
                     <td className="tnum" style={{ whiteSpace: "nowrap" }}>{r.totals.lineCount} รายการ · {r.totals.need} ชิ้น</td>
                     <td className="tnum" style={{ whiteSpace: "nowrap", color: "var(--fg-2)" }}>{r.shelves} จุด</td>

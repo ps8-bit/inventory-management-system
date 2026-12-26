@@ -471,7 +471,60 @@ function PackOrderWho({ order }) {
    see which platform's cut-off is closest. Tapping a tile filters the queue. */
 function packPlatformOf(o) {
   const v = String((o && (o.platform || o.channel)) || "").trim();
+  // The label reader says "TikTok", the channel list "TikTok Shop" — one platform.
+  if (v === "TikTok") return "TikTok Shop";
   return (!v || v === "ฉลาก") ? "อื่นๆ" : v;
+}
+/* The order's platform as a chip; for those who may sell, a button that moves
+   the order to another platform (setOrderPlatform). Used by both pack forks. */
+function PackPlatformEdit({ order, pushToast, size }) {
+  const [open, setOpen] = useStatePD(false);
+  const [busy, setBusy] = useStatePD(false);
+  const busyRef = useRefPD(false);
+  const pf = packPlatformOf(order);
+  const face = <>{typeof ChannelMark === "function" && <ChannelMark channel={pf} size={size || 22}/>}{pf}</>;
+  if (typeof canDo !== "function" || !canDo("sell") || typeof setOrderPlatform !== "function") return <span className="pq-chan">{face}</span>;
+  const close = () => { if (!busyRef.current) setOpen(false); };
+  const choose = async (c) => {
+    if (busyRef.current) return;
+    if (c.name === pf) { setOpen(false); return; }
+    busyRef.current = true; setBusy(true);
+    let res;
+    try { res = await setOrderPlatform(order, c.id, pf); }
+    catch (e) { res = { ok: false, error: "แก้แพลตฟอร์มไม่สำเร็จ: " + (e.message || e) }; }
+    busyRef.current = false; setBusy(false);
+    if (!res.ok) { pushToast({ msg: res.error, type: "error" }); return; }
+    setOpen(false);
+    pushToast(`ย้าย ${order.id} ไป ${res.name} แล้ว` + (res.queued ? " — จะซิงค์เมื่อออนไลน์" : ""));
+  };
+  return (
+    <>
+      <button type="button" className="pq-chan pf-edit" onClick={() => setOpen(true)} title="แก้แพลตฟอร์ม" aria-label={`แพลตฟอร์ม ${pf} — แตะเพื่อแก้`}>
+        {face}<Icons.Edit size={13}/>
+      </button>
+      {open && ReactDOM.createPortal(
+        <>
+          <div className="drawer-backdrop" style={{ zIndex: 400 }} onClick={close}/>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="แก้แพลตฟอร์ม" style={{ width: "min(440px, calc(100vw - 24px))", zIndex: 401 }}
+            onKeyDown={e => { if (e.key === "Escape") close(); }}>
+            <div className="modal-head">
+              <div>
+                <h3>แก้แพลตฟอร์ม</h3>
+                <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}><span className="mono">{order.id}</span> · สต็อกไม่เปลี่ยน ยอดขายจะย้ายไปแพลตฟอร์มใหม่</div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" onClick={close} aria-label="ปิด"><Icons.X/></button>
+            </div>
+            <div className="modal-body pf-list">
+              {CHANNEL_LIST.map(c => (
+                <button key={c.id} type="button" className={"pf-opt" + (c.name === pf ? " is-on" : "")} aria-pressed={c.name === pf} disabled={busy} onClick={() => choose(c)}>
+                  <ChannelMark channel={c.name} size={28}/><span>{c.name}</span>{c.name === pf && <Icons.Check size={16}/>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>, document.body)}
+    </>
+  );
 }
 function _packOrderMs(o) {
   const iso = o.dateIso || "";
@@ -3255,7 +3308,7 @@ function PackSendPrompt({ pushToast, mobile }) {
 
 Object.assign(window, {
   loadOrderFile, saveOrderFile, readOrderFile, safeOrderFile, openOrderFile, openFileViewer, nameOrderFileByOrderNo, openPackLabelBatch, markLabelsPrinted,
-  packRecipientFor, printOrderAddress, printPackChecklist, openPackChecklist, buildPackChecklistHtml, packLabelConfig, savePackLabelConfig, PackLabelSettings, canEditPackLabel, printOrderFile, PackShipDocs, extractLabelCodes, parseLabelCodes, backfillLabelCodes, isLabelPlaceholderName, packCustomerName, PackOrderWho, fixThaiPua, PackPlatformBar, packPlatformOf, packLateDays, PackLateBadge, PackDocChip, refreshOrderFileIds, canUploadOrderFile, PackSendPrompt, PackNewOrder, markOrderDocs, PackEditFlag, PackEditSeen, ackPackEdit, packEditInfo, useOrderDocsMark, MPackNew, MPackAdd, PackAddedBanner,
+  packRecipientFor, printOrderAddress, printPackChecklist, openPackChecklist, buildPackChecklistHtml, packLabelConfig, savePackLabelConfig, PackLabelSettings, canEditPackLabel, printOrderFile, PackShipDocs, extractLabelCodes, parseLabelCodes, backfillLabelCodes, isLabelPlaceholderName, packCustomerName, PackOrderWho, fixThaiPua, PackPlatformBar, packPlatformOf, PackPlatformEdit, packLateDays, PackLateBadge, PackDocChip, refreshOrderFileIds, canUploadOrderFile, PackSendPrompt, PackNewOrder, markOrderDocs, PackEditFlag, PackEditSeen, ackPackEdit, packEditInfo, useOrderDocsMark, MPackNew, MPackAdd, PackAddedBanner,
   loadOrderAttachments, addOrderAttachment, deleteOrderAttachment, PackAttachments, PackNotePhotos,
   deleteOrderDocs, PackLabelButton, downloadOrderFile
 });

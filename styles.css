@@ -3158,3 +3158,15 @@ html[data-mobile="1"] .pf-row-tog .mark-tile { width: 24px !important; height: 2
 .pn-save-set { white-space: nowrap; }
 html[data-mobile="1"] .pn-set { padding: 10px 14px; }
 html[data-mobile="1"] .pn-set-name { font-size: 14.5px; }
+
+/* แก้แพลตฟอร์ม — platform chip that opens a picker (PackPlatformEdit) */
+.pf-edit { font-family: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 5px 10px; min-height: 34px; cursor: pointer; }
+.pf-edit > svg { color: var(--muted); flex-shrink: 0; }
+.pf-edit:hover { border-color: var(--accent); }
+html[data-mobile="1"] .pf-edit { min-height: 44px; font-size: 14.5px; }
+.pf-list { display: flex; flex-direction: column; gap: 8px; }
+.pf-opt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+.pf-opt > span:nth-child(2) { flex: 1; }
+.pf-opt:hover { border-color: var(--accent); }
+.pf-opt.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pf-opt:disabled { opacity: .55; cursor: default; }
